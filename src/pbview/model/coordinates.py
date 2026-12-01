@@ -396,3 +396,13 @@ class Coordinates:
     def selected_columns(self, track: Track) -> tuple[str, ...]:
         """Currently selected columns"""
         return track.resolve_columns(self.column)
+
+
+def active_genome_size(coord: Coordinates, genome: Genome) -> int:
+    """Total length of the contigs selected by `coord`.
+
+    The size of the active genome, as opposed to `genome.size`, that of the
+    whole genome.
+    """
+    keep = genome.contig_indices(coord.selected_contigs(genome))
+    return int(genome.lengths[keep].sum())

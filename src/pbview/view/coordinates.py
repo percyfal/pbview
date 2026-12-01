@@ -17,6 +17,7 @@ from panel.viewable import Viewer
 from typing import TYPE_CHECKING
 
 from pbview import config
+from pbview.model.coordinates import active_genome_size
 from pbview.model.selection import SelectionStateBase
 
 if TYPE_CHECKING:
@@ -53,12 +54,6 @@ def selection_overview(
     return pd.DataFrame(rows, columns=["Type", "Label", "Active", "Total"]).set_index(
         ["Type", "Label"]
     )
-
-
-def active_genome_size(coord: Coordinates, genome: Genome) -> int:
-    """Total length of the contigs selected by `coord`."""
-    keep = genome.contig_indices(coord.selected_contigs(genome))
-    return int(genome.lengths[keep].sum())
 
 
 def genome_size_gauges(coord: Coordinates, genome: Genome) -> pn.Column:

@@ -11,6 +11,7 @@ from pbview.model.coordinates import (
     Genome,
     PositionIntervals,
     SpatialSelection,
+    active_genome_size,
 )
 from pbview.model.grouping import IDENTITY_DIM
 from pbview.model.track import Track
@@ -198,6 +199,23 @@ def test_coordinates_init_with_column_selection():
         Coordinates(column=ColumnSelection("sample"))  # not a sequence of selections
     with pytest.raises(ValueError):
         Coordinates(column=[ColumnSelection("sample"), ColumnSelection("sample")])
+
+
+def test_active_genome_size_is_that_of_the_selected_contigs(coords, genome):
+    assert active_genome_size(coords, genome) == genome.size
+    chr2 = coords.with_contigs(["chr2"])
+    assert active_genome_size(chr2, genome) == int(
+        genome.lengths[genome.contig_indices(["chr2"])].sum()
+    )
+    both = coords.with_contigs(["chr1", "chr10"])
+    assert active_genome_size(both, genome) == int(
+        genome.lengths[genome.contig_indices(["chr1", "chr10"])].sum()
+    )
+    assert active_genome_size(coords.with_contigs([]), genome) == 0
+    # the length filter counts as well
+    longest = int(genome.lengths.max())
+    filtered = coords.with_contigs(genome.contigs_in_length_range(longest))
+    assert active_genome_size(filtered, genome) == longest
 
 
 def test_coordinates_with_contigs(coords, genome):
