@@ -21,7 +21,7 @@ from bokeh.models.widgets.tables import NumberFormatter
 from panel.viewable import Viewer
 
 from pbview import config
-from pbview.model.histogram import hist_stats
+from pbview.model.indicators import coverage_indicators, missingness_indicators
 from pbview.model.selection import SelectionStateBase
 from pbview.model.track import Track, sample_stride
 from pbview.view.coordinates import active_genome_size
@@ -142,32 +142,18 @@ class TrackIndicatorCoverageTable(TrackIndicatorTableBase):
             n = n_samples if by_sample else 1
             counts, bins = hists[i]
             lo, up = thresh[2 * i], thresh[2 * i + 1]
-            stats = hist_stats(counts, bins)
-            included_coverage = (bins >= lo / n) & (bins <= up / n)
-            accessible = int(counts[included_coverage].sum())
             genome = self.state.datastore.genome
-            active = active_genome_size(coord, genome)
-            rows.append(
-                {
-                    "sample_set": s,
-                    "lower": lo,
-                    "lower_by_sample": lo / n_samples,
-                    "upper": up,
-                    "upper_by_sample": up / n_samples,
-                    "accessible_bp": accessible,
-                    "frac_active_genome": accessible / active,
-                    "frac_full_genome": accessible / genome.size,
-                    "median": stats["median"],
-                    "mean": stats["mean"],
-                    "60%": stats["mean"] * 0.6,
-                    "70%": stats["mean"] * 0.7,
-                    "80%": stats["mean"] * 0.8,
-                    "90%": stats["mean"] * 0.9,
-                    "med + 1std": stats["median"] + stats["std"],
-                    "med + 2std": stats["median"] + 2 * stats["std"],
-                    "std": stats["std"],
-                }
+            indicators = coverage_indicators(
+                counts,
+                bins,
+                lo,
+                up,
+                n_samples,
+                active_size=active_genome_size(coord, genome),
+                genome_size=genome.size,
+                by_sample=by_sample,
             )
+            rows.append({"sample_set": s, **indicators.as_row()})
         return self._mark_estimates(pd.DataFrame(rows), coord)
 
 
@@ -196,22 +182,17 @@ class TrackIndicatorMissingnessTable(TrackIndicatorTableBase):
         rows = []
         for i, s in enumerate(self.hist_rxs):
             counts, bins = hists[i]
-            max_missing_samples = miss[i]
             n_samples = track.n_selected(coord.with_sample_sets([s]).column)
-            included_missing = bins <= max_missing_samples
-            accessible = int(counts[included_missing].sum())
             genome = self.state.datastore.genome
-            active = active_genome_size(coord, genome)
-            rows.append(
-                {
-                    "sample_set": s,
-                    "max_missing_samples": max_missing_samples,
-                    "max_missing_samples_by_sample": max_missing_samples / n_samples,
-                    "accessible_bp": accessible,
-                    "frac_active_genome": accessible / active,
-                    "frac_full_genome": accessible / genome.size,
-                }
+            indicators = missingness_indicators(
+                counts,
+                bins,
+                miss[i],
+                n_samples,
+                active_size=active_genome_size(coord, genome),
+                genome_size=genome.size,
             )
+            rows.append({"sample_set": s, **indicators.as_row()})
         return self._mark_estimates(pd.DataFrame(rows), coord)
 
 
