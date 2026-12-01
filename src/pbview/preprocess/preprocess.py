@@ -156,7 +156,7 @@ def compute_thresholds(
                     "upper_by_sample": up / n_samples,
                     "accessible_bp": accessible,
                     "frac_active_genome": accessible / genome.size,
-                    "frac_full_genome": accessible / genome.size,
+                    "frac_full_genome": accessible / genome.size,  # CLI: all contigs are selected
                     "median": stats["median"],
                     "mean": stats["mean"],
                     "60%": stats["mean"] * 0.6,

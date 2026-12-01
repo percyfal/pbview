@@ -24,6 +24,7 @@ from pbview import config
 from pbview.model.histogram import hist_stats
 from pbview.model.selection import SelectionStateBase
 from pbview.model.track import Track, sample_stride
+from pbview.view.coordinates import active_genome_size
 
 from .plots import hist_boxplot
 
@@ -145,6 +146,7 @@ class TrackIndicatorCoverageTable(TrackIndicatorTableBase):
             included_coverage = (bins >= lo / n) & (bins <= up / n)
             accessible = int(counts[included_coverage].sum())
             genome = self.state.datastore.genome
+            active = active_genome_size(coord, genome)
             rows.append(
                 {
                     "sample_set": s,
@@ -153,7 +155,7 @@ class TrackIndicatorCoverageTable(TrackIndicatorTableBase):
                     "upper": up,
                     "upper_by_sample": up / n_samples,
                     "accessible_bp": accessible,
-                    "frac_active_genome": accessible / genome.size,
+                    "frac_active_genome": accessible / active,
                     "frac_full_genome": accessible / genome.size,
                     "median": stats["median"],
                     "mean": stats["mean"],
@@ -199,13 +201,14 @@ class TrackIndicatorMissingnessTable(TrackIndicatorTableBase):
             included_missing = bins <= max_missing_samples
             accessible = int(counts[included_missing].sum())
             genome = self.state.datastore.genome
+            active = active_genome_size(coord, genome)
             rows.append(
                 {
                     "sample_set": s,
                     "max_missing_samples": max_missing_samples,
                     "max_missing_samples_by_sample": max_missing_samples / n_samples,
                     "accessible_bp": accessible,
-                    "frac_active_genome": accessible / genome.size,
+                    "frac_active_genome": accessible / active,
                     "frac_full_genome": accessible / genome.size,
                 }
             )
