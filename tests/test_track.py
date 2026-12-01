@@ -229,6 +229,17 @@ def test_non_adjacent_intervals_concat_in_order(dataset):
     assert list(result["sample"].values) == ["s1", "s2"]
 
 
+def test_non_adjacent_intervals_of_a_data_array(dataset):
+    # xarray refuses data_vars when it concatenates DataArrays
+    result = _isel_intervals(dataset["values"], PositionIntervals(((0, 10), (18, 24))))
+    expected = np.concatenate(
+        [dataset["values"].values[:, 0:10], dataset["values"].values[:, 18:24]], axis=1
+    )
+    assert result.dims == dataset["values"].dims
+    np.testing.assert_array_equal(result, expected)
+    assert list(result["sample"].values) == ["s1", "s2"]
+
+
 def test_empty_intervals(dataset):
     result = _isel_intervals(dataset, PositionIntervals(()))
     assert result.sizes["position"] == 0
@@ -1037,3 +1048,45 @@ def test_track_pca_errors(track, coord, genome):
     one = coord.with_samples(["s1"]).resolve_for(track, genome)
     with pytest.raises(ValueError, match="at least two samples"):
         track.pca(one, 4)
+
+
+SEPARATE = np.r_[0:10, 18:24]  # chr1 and chr10, with chr2 between them
+
+
+def test_histograms_of_contigs_that_are_not_adjacent(track, coord, genome):
+    """The summary path and the raw path take positions from two intervals."""
+    selection = coord.with_contigs(["chr1", "chr10"])
+    assert len(selection.resolve_for(track, genome).intervals.intervals) == 2
+    bins = np.arange(201)
+    # all samples: the summary of the sample set ALL
+    resolved = selection.resolve_for(track, genome)
+    assert track._matching_group_of(resolved.labels, "sample_set") == "ALL"
+    counts, _ = track.coverage_hist(bins, resolved)
+    sums = _raw_sums(slice(None))[SEPARATE]
+    np.testing.assert_array_equal(
+        counts, np.bincount(np.minimum(sums, 200), minlength=201)
+    )
+    raw = _helpers.tiny_datatree()["depth"]["values"].values
+    missing = (raw[SEPARATE] <= 3).sum(1)
+    counts, _ = track.missingness_hist(resolved, missing_cutoff=3)
+    np.testing.assert_array_equal(counts, np.bincount(missing, minlength=8))
+    # some samples: the raw values
+    resolved = selection.with_samples(["s1", "s4", "s5", "s6"]).resolve_for(
+        track, genome
+    )
+    assert track._matching_group_of(resolved.labels, "sample_set") is None
+    counts, _ = track.coverage_hist(bins, resolved)
+    sums = _raw_sums([0, 3, 4, 5])[SEPARATE]
+    np.testing.assert_array_equal(
+        counts, np.bincount(np.minimum(sums, 200), minlength=201)
+    )
+    counts, _ = track.missingness_hist(resolved, missing_cutoff=3)
+    missing = (raw[SEPARATE][:, [0, 3, 4, 5]] <= 3).sum(1)
+    np.testing.assert_array_equal(counts, np.bincount(missing, minlength=5))
+
+
+def test_sum_hists_of_contigs_that_are_not_adjacent(track, coord, genome):
+    resolved = coord.with_contigs(["chr1", "chr10"]).resolve_for(track, genome)
+    hists = track.sum_hists(("ALL",), (7,), 0, resolved.intervals)
+    sums = _raw_sums(slice(None))[SEPARATE]
+    np.testing.assert_array_equal(hists["ALL"], np.bincount(sums))

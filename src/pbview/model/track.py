@@ -51,7 +51,7 @@ class MissingSummaryError(ValueError):
     """A summary track that is needed is not in the store."""
 
 
-def _isel_intervals(data: xr.Dataset, intervals: PositionIntervals):
+def _isel_intervals(data: xr.Dataset | xr.DataArray, intervals: PositionIntervals):
     """isel intervals from data along the position dimension."""
     # FIXME: Check if intervals correspond to entire genome
     if intervals.n_positions == data.position.size:
@@ -61,6 +61,8 @@ def _isel_intervals(data: xr.Dataset, intervals: PositionIntervals):
         return data.isel(position=slice(0, 0))
     if len(parts) == 1:
         return parts[0]
+    if isinstance(data, xr.DataArray):  # xarray rejects data_vars for these
+        return xr.concat(parts, dim="position", coords="minimal", compat="override")
     return xr.concat(
         parts, dim="position", data_vars="minimal", coords="minimal", compat="override"
     )
