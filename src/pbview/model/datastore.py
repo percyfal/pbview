@@ -82,7 +82,7 @@ def _base_track_name(store) -> str:
 
 
 class DataStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | str):
         self._path = Path(path)
         try:
             self.store = pbzarr.open(self._path)
