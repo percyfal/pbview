@@ -87,9 +87,7 @@ def test_the_coverage_row_has_the_columns_of_the_table():
 def test_missingness_indicators_by_hand():
     # 10 positions with 0, 1, 2, 3 of 3 samples missing: 5, 3, 1, 1
     counts, bins = np.array([5, 3, 1, 1]), np.arange(4)
-    ind = missingness_indicators(
-        counts, bins, 1, 3, active_size=20, genome_size=40
-    )
+    ind = missingness_indicators(counts, bins, 1, 3, active_size=20, genome_size=40)
     assert isinstance(ind, MissingnessIndicators)
     assert ind.max_missing_samples == 1
     assert ind.max_missing_samples_by_sample == pytest.approx(1 / 3)

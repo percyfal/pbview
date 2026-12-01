@@ -67,3 +67,5 @@ SPATIAL_DIMS = ["position", "contig", "contig_boundary"]
 
 # Schema
 SCHEMA_VERSION = 1
+# Schema of the threshold report (`pbview.model.report`)
+REPORT_SCHEMA_VERSION = 1
