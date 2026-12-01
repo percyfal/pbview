@@ -316,3 +316,59 @@ def test_pca_page_renders(dsv):
     page.window_size = 3
     page.run()
     pn.panel(page.__panel__())
+
+
+def _row(df, name):
+    return df.set_index("sample_set").loc[name]
+
+
+def test_the_fractions_are_of_the_active_genome_and_of_the_whole_genome(full_ds):
+    dsv = DataStoreView(full_ds, max_positions=0)
+    genome = full_ds.genome
+    for name in ("Coverage", "Missingness"):
+        row = _row(dsv.pages[name].table._df_rx(), "ALL")
+        assert row.frac_active_genome == row.frac_full_genome  # all contigs
+        assert row.frac_full_genome == row.accessible_bp / genome.size
+    # chr2 only: the active genome is smaller than the whole genome
+    dsv.state.contigs = ["chr2"]
+    active = int(genome.lengths[genome.contig_indices(["chr2"])].sum())
+    assert 0 < active < genome.size
+    for name in ("Coverage", "Missingness"):
+        row = _row(dsv.pages[name].table._df_rx(), "ALL")
+        assert row.frac_active_genome == pytest.approx(row.accessible_bp / active)
+        assert row.frac_full_genome == pytest.approx(row.accessible_bp / genome.size)
+        assert row.frac_active_genome > row.frac_full_genome
+
+
+def test_the_tables_are_the_indicators_of_the_histograms(full_ds):
+    from pbview.model.indicators import coverage_indicators, missingness_indicators
+
+    dsv = DataStoreView(full_ds, max_positions=0)
+    dsv.state.contigs = ["chr1", "chr10"]  # two separate contigs
+    state, genome = dsv.state, full_ds.genome
+    active = int(genome.lengths[genome.contig_indices(["chr1", "chr10"])].sum())
+    cov, mis = dsv.pages["Coverage"], dsv.pages["Missingness"]
+    cov_df, mis_df = cov.table._df_rx(), mis.table._df_rx()
+    for s in SETS:
+        n = dsv.state.track().n_selected(state.coord.with_sample_sets([s]).column)
+        counts, bins = cov._hist_rx[s].rx.value
+        expected = coverage_indicators(
+            counts,
+            bins,
+            getattr(state, f"lower_coverage_{s}"),
+            getattr(state, f"upper_coverage_{s}"),
+            n,
+            active_size=active,
+            genome_size=genome.size,
+        ).as_row()
+        assert _row(cov_df, s).to_dict() == expected
+        counts, bins = mis._hist_rx[s].rx.value
+        expected = missingness_indicators(
+            counts,
+            bins,
+            getattr(state, f"max_missing_samples_{s}"),
+            n,
+            active_size=active,
+            genome_size=genome.size,
+        ).as_row()
+        assert _row(mis_df, s).to_dict() == expected

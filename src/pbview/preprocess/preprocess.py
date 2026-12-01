@@ -19,9 +19,9 @@ from pbview.model.grouping import (
 from pbview.model.histogram import (
     compute_threshold_defaults,
     fold_hist,
-    hist_stats,
     sample_set_hists,
 )
+from pbview.model.indicators import coverage_indicators
 from pbview.model.thresholds import profile_from_defaults
 from pbview.model.track import Track
 
@@ -135,40 +135,24 @@ def compute_thresholds(
             by_sample = False
             resolved = coord.with_sample_sets([ss]).resolve_for(track, ds.genome)
             n_samples = len(resolved.labels)
-            n = n_samples if by_sample else 1
             maxbins = defaults[f"maxbins_{ss}"]
             bins = np.arange(maxbins + 1)
 
             hist = hists[ss]
             counts = fold_hist(hist, maxbins + 1)  # as coverage_hist(bins)
             scale = ds.genome.size / hist.sum()  # 1 unless sampled
-            lo, up = defaults[f"lower_coverage_{ss}"], defaults[f"upper_coverage_{ss}"]
-            stats = hist_stats(counts, bins)
-            mask = (bins >= lo / n) & (bins <= up / n)
-            accessible = int(round(counts[mask].sum() * scale))
-            genome = ds.genome
-            rows.append(
-                {
-                    "sample_set": ss,
-                    "lower": lo,
-                    "lower_by_sample": lo / n_samples,
-                    "upper": up,
-                    "upper_by_sample": up / n_samples,
-                    "accessible_bp": accessible,
-                    "frac_active_genome": accessible / genome.size,
-                    "frac_full_genome": accessible
-                    / genome.size,  # CLI: all contigs are selected
-                    "median": stats["median"],
-                    "mean": stats["mean"],
-                    "60%": stats["mean"] * 0.6,
-                    "70%": stats["mean"] * 0.7,
-                    "80%": stats["mean"] * 0.8,
-                    "90%": stats["mean"] * 0.9,
-                    "med + 1std": stats["median"] + stats["std"],
-                    "med + 2std": stats["median"] + 2 * stats["std"],
-                    "std": stats["std"],
-                }
+            indicators = coverage_indicators(
+                counts,
+                bins,
+                defaults[f"lower_coverage_{ss}"],
+                defaults[f"upper_coverage_{ss}"],
+                n_samples,
+                active_size=ds.genome.size,  # all contigs are selected
+                genome_size=ds.genome.size,
+                by_sample=by_sample,
+                scale=scale,
             )
+            rows.append({"sample_set": ss, **indicators.as_row()})
         df = pd.DataFrame(rows)
 
     print(df)
