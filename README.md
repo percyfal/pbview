@@ -176,7 +176,12 @@ information on accessibility and threshold values that the user can
 modify in the interactive plots. The tables also include suggested
 thresholds based on recommendations from the literature. When
 satisfied, thresholds can be exported from the main page by pressing
-the `Export thresholds` button, which will produce a `yaml` file.
+the `Export thresholds` button, which will produce a `yaml` file. The
+`Export report` button next to it writes `thresholds.report.yml`, a
+snapshot of the state the thresholds were chosen in: the genome, the
+selected contigs and samples, and for each sample set its size, the
+thresholds, the statistics behind them and the cutoffs they suggest.
+Only the thresholds file is read by the other commands.
 
 (WIP) Alternatively, but not recommended, accessibility thresholds can
 be obtained directly with the CLI. This prints the suggested thresholds
@@ -188,9 +193,10 @@ pbview preprocess thresholds datastore -o thresholds.yml
 
 The file holds the values the app starts with: coverage thresholds from
 the coverage distribution of each sample set, and `max_missing_samples`
-set to half of the samples in the set. The command checks that the
+set to half of the samples in the set. The command also writes the
+report, `thresholds.report.yml`, next to it. The command checks that the
 missingness summary for the chosen `--missing-data-threshold` (default
-3) exists and stops with an error otherwise. An existing file is only
+3) exists and stops with an error otherwise. Existing files are only
 overwritten with `--force`.
 
 The coverage statistics behind the defaults (mean, median, standard
