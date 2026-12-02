@@ -93,4 +93,20 @@ def write_arrays(
     """
     if replace:
         drop_arrays(path, variables)
+    variables = {
+        name: _align_to_shards(array, (encoding or {}).get(name, {}).get("shards"))
+        for name, array in variables.items()
+    }
     return pbzarr.write(path, variables, encoding=encoding)
+
+
+def _align_to_shards(array: xr.DataArray, shards) -> xr.DataArray:
+    """Chunk a lazy array in whole shards along the positions.
+
+    A shard is written by one task, so Dask chunks must not split one. The
+    chunks of the computation are smaller than a shard; this merges them
+    just before the write (a summary track is small next to its source).
+    """
+    if shards is None or array.chunks is None:
+        return array
+    return array.chunk({array.dims[0]: shards[0]})
