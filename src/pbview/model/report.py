@@ -39,6 +39,14 @@ if TYPE_CHECKING:
     from .thresholds import ThresholdProfile
     from .track import Track
 
+
+def report_path_for(thresholds: str | Path) -> Path:
+    """Where the report of a threshold file goes: next to it, as
+    `<name>.report.yml` (`thresholds.yml` gives `thresholds.report.yml`)."""
+    path = Path(thresholds)
+    return path.with_name(f"{path.stem}.report.yml")
+
+
 ALL_CONTIGS = "all"
 ALL_IN_LENGTH_RANGE = "all within the length filter"
 

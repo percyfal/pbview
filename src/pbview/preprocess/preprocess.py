@@ -22,6 +22,7 @@ from pbview.model.histogram import (
     sample_set_hists,
 )
 from pbview.model.indicators import coverage_indicators
+from pbview.model.report import report_from_defaults, report_path_for
 from pbview.model.thresholds import profile_from_defaults
 from pbview.model.track import Track
 
@@ -109,8 +110,9 @@ def compute_thresholds(
 ) -> None:
     """Compute default thresholds for sum data.
 
-    With `output`, also write them as a threshold file for `mask generate`.
-    With more than `max_positions` positions (default
+    With `output`, also write them as a threshold file for `mask generate`,
+    and the report on the state they were computed in next to it (see
+    `pbview.model.report`). With more than `max_positions` positions (default
     `config.MAX_POSITIONS`; 0 uses all) the thresholds and the table
     are estimated from evenly spaced positions; `accessible_bp` is then
     scaled up to the genome size.
@@ -161,3 +163,13 @@ def compute_thresholds(
         profile = profile_from_defaults(track, defaults, ds.id, missing_cutoff)
         profile.write(output)
         logger.info("Wrote thresholds to %s", output)
+        report = report_from_defaults(
+            track,
+            ds.genome,
+            profile,
+            defaults,
+            track_name=track_name,
+            max_positions=max_positions,
+        )
+        report.write(report_path_for(output))
+        logger.info("Wrote the report to %s", report_path_for(output))

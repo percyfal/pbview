@@ -313,6 +313,20 @@ class Track:
         """`sum_hists` for one sample set."""
         return self.sum_hists((sample_set,), (n_samples,), max_positions)[sample_set]
 
+    def _intervals_key(
+        self, intervals: PositionIntervals | None
+    ) -> PositionIntervals | None:
+        """`intervals`, or None when they are the whole genome.
+
+        `sum_hists` and `missingness_hists` cache their results on their
+        arguments. The whole genome is the same selection as no intervals, so
+        asking for it either way, as `compute_threshold_defaults` and the
+        report do, shares one cached histogram.
+        """
+        if intervals is None or intervals.n_positions == self.values.sizes["position"]:
+            return None
+        return intervals
+
     def _summary_sets(self, summary: Track) -> tuple[tuple[str, ...], tuple[int, ...]]:
         """Sample sets of a summary track and their number of samples."""
         totals = self.group_counts("sample_set", ())
@@ -355,7 +369,6 @@ class Track:
         ]
         return list(dask.compute(*graphs)), -(-n // stride)
 
-    @lru_cache(maxsize=64)
     def sum_hists(
         self,
         sample_sets: tuple[str, ...],
@@ -391,6 +404,22 @@ class Track:
         Returns:
             dict mapping each sample set to its histogram
         """
+        return self._sum_hists(
+            tuple(sample_sets),
+            tuple(n_samples),
+            int(max_positions),
+            self._intervals_key(intervals),
+        )
+
+    @lru_cache(maxsize=64)
+    def _sum_hists(
+        self,
+        sample_sets: tuple[str, ...],
+        n_samples: tuple[int, ...],
+        max_positions: int,
+        intervals: PositionIntervals | None,
+    ) -> dict[str, np.ndarray]:
+        """`sum_hists` with the arguments in one form, which is what is cached."""
         if len(sample_sets) != len(n_samples):
             raise ValueError("sample_sets and n_samples must have the same length")
         caps = [
@@ -414,7 +443,6 @@ class Track:
             result[s] = hist[: nonzero[-1] + 1] if len(nonzero) else hist[:1]
         return result
 
-    @lru_cache(maxsize=64)
     def missingness_hists(
         self,
         cutoff: int,
@@ -428,6 +456,24 @@ class Track:
         As `sum_hists`, for the missingness summary of `cutoff`. Histogram
         i has exactly `n_samples[i] + 1` bins: 0 .. all samples missing.
         """
+        return self._missingness_hists(
+            int(cutoff),
+            tuple(sample_sets),
+            tuple(n_samples),
+            int(max_positions),
+            self._intervals_key(intervals),
+        )
+
+    @lru_cache(maxsize=64)
+    def _missingness_hists(
+        self,
+        cutoff: int,
+        sample_sets: tuple[str, ...],
+        n_samples: tuple[int, ...],
+        max_positions: int,
+        intervals: PositionIntervals | None,
+    ) -> dict[str, np.ndarray]:
+        """`missingness_hists` with the arguments in one form (the cache key)."""
         if len(sample_sets) != len(n_samples):
             raise ValueError("sample_sets and n_samples must have the same length")
         hists, _ = self._count_hists(
