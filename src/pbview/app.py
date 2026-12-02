@@ -40,6 +40,7 @@ class App(Viewer):
             sidebar=[dsv.sidebar()],
             main=[dsv.main],
             sidebar_width=config.SIDEBAR_WIDTH,
+            main_layout=None,
         )
         return self._template
 
