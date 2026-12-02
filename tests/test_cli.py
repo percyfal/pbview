@@ -15,7 +15,6 @@ import xarray as xr
 from click.testing import CliRunner
 
 import pbview.mask.export as _export
-from pbview import config
 from pbview.__main__ import cli
 from pbview.model.coordinates import Coordinates
 from pbview.model.datastore import DataStore
@@ -472,46 +471,54 @@ def test_serve_help_describes_remote_use(invoke):
 D4_FILES = sorted((Path(__file__).parent / "data").glob("s[1-7].per-base.d4"))
 
 
-def depth_chunks(store):
-    """Chunk shape (positions, samples) of the imported depth track."""
-    meta = json.loads((Path(store) / "depth" / "values" / "zarr.json").read_text())
-    return tuple(meta["chunk_grid"]["configuration"]["chunk_shape"])
+def depth_layout(store):
+    """Inner chunk shape and shard shape (positions, samples) of the depth track."""
+    meta = json.loads((Path(store) / "depth" / "zarr.json").read_text())
+    shard = tuple(meta["chunk_grid"]["configuration"]["chunk_shape"])
+    sharding = next(c for c in meta["codecs"] if c["name"] == "sharding_indexed")
+    return tuple(sharding["configuration"]["chunk_shape"]), shard
 
 
-def test_import_chooses_the_position_chunk_from_the_target_bytes(
-    invoke, tmp_path, monkeypatch
-):
-    assert len(D4_FILES) == 7
-    # The test data has a few million positions: keep the chunks big, a
-    # chunk of a few positions would write hundreds of thousands of files.
-    # 7 samples x 4 bytes x 900,000 positions
-    monkeypatch.setattr(config, "TARGET_BYTES", 7 * 4 * 900_000)
-    monkeypatch.setattr(config, "MIN_POSITION_CHUNK_SIZE", 1)
+def test_import_uses_the_default_layout(invoke, tmp_path):
     store = tmp_path / "auto"
     result = invoke("import", store, *D4_FILES, "--no-progress")
     assert result.exit_code == 0, result.output
-    assert depth_chunks(store) == (900_000, 7)  # all samples in every chunk
+    chunk, shard = depth_layout(store)
+    assert chunk[1] == 1  # one sample in an inner chunk
+    assert shard[1] == 7  # at most 16 samples in a shard
 
 
-def test_import_chunk_size_option_overrides_the_default(invoke, tmp_path):
+def test_import_layout_options(invoke, tmp_path):
     store = tmp_path / "explicit"
     result = invoke(
-        "import", store, *D4_FILES, "--chunk-size", 1_500_000, "--no-progress"
+        "import",
+        store,
+        *D4_FILES,
+        "--chunk",
+        10_000,
+        "--shard",
+        4,
+        "--shard-columns",
+        2,
+        "--no-progress",
     )
     assert result.exit_code == 0, result.output
-    assert depth_chunks(store) == (1_500_000, 7)
+    assert depth_layout(store) == ((10_000, 1), (40_000, 2))
 
 
+@pytest.mark.parametrize("option", ["--chunk", "--shard", "--shard-columns"])
 @pytest.mark.parametrize("value", [0, -5, "many"])
-def test_import_chunk_size_must_be_a_positive_integer(invoke, tmp_path, value):
-    result = invoke("import", tmp_path / "x", *D4_FILES, "--chunk-size", value)
+def test_import_layout_must_be_positive_integers(invoke, tmp_path, option, value):
+    result = invoke("import", tmp_path / "x", *D4_FILES, option, value)
     assert result.exit_code == 2
-    assert "--chunk-size" in result.output
+    assert option in result.output
 
 
-def test_import_help_describes_the_chunk_size(invoke):
+def test_import_help_describes_the_layout(invoke):
     result = invoke("import", "--help")
-    assert "Every chunk holds all samples" in " ".join(result.output.split())
+    text = " ".join(result.output.split())
+    for option in ("--chunk", "--shard", "--shard-columns"):
+        assert option in text
 
 
 def test_preprocess_sum_runs(invoke, make_datastore_path, info):

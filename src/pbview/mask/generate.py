@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
+import numpy as np
 import xarray as xr
 from dask.diagnostics import ProgressBar
 
@@ -141,6 +142,14 @@ def generate_mask(
     # Write mask to output store
     with show_progress:
         dataset = _build_mask_dataset(
-            results, ds._store_coords, threshold_data, cutoffs
+            results,
+            {
+                "contigs": xr.DataArray(list(ds.genome.contigs), dims="contig"),
+                "offsets": xr.DataArray(
+                    np.asarray(ds.genome.offsets), dims="contig_boundary"
+                ),
+            },
+            threshold_data,
+            cutoffs,
         )
     _save_mask(dataset, output)

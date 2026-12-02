@@ -19,7 +19,6 @@ import numpy as np
 import numpy.typing as npt
 import pbzarr
 import xarray as xr
-import zarr
 
 from pbview import config
 from pbview.logging import app_logger as logger
@@ -71,14 +70,18 @@ class NpEncoder(json.JSONEncoder):
         return obj
 
 
-def _base_track_name(store) -> str:
-    """First track, in sorted order, with a `sample` column dimension.
+def _track_names(store: xr.Dataset) -> list[str]:
+    """Names of the tracks of a store: arrays of dims (position, <column dim>)."""
+    return sorted(
+        n
+        for n in store.data_vars
+        if store[n].ndim == 2 and store[n].dims[0] == "position"
+    )
 
-    FIXME(pbzarr>0.6): the coordinates will live in the root group, which
-    removes the need to pick a base track for the store-level universe.
-    """
-    names = sorted(store.keys())
-    return next((n for n in names if "sample" in store[n].coords), names[0])
+
+def _default_track(store: xr.Dataset, names: list[str]) -> str:
+    """First track, in sorted order, with a `sample` column dimension."""
+    return next((n for n in names if "sample" in store[n].dims), names[0])
 
 
 class DataStore:
@@ -86,36 +89,32 @@ class DataStore:
         self._path = Path(path)
         try:
             self.store = pbzarr.open(self._path)
-        except zarr.errors.GroupNotFoundError as e:
+        except (FileNotFoundError, pbzarr.PbzError) as e:
             logger.error("Error opening pbzarr store: %s", e)
             raise
-        except pbzarr.PbzError as e:
-            logger.error("Error opening pbzarr store: %s", e)
-            raise
-        # FIXME: The coordinates will later on live in the root group
-        self._active_track = _base_track_name(self.store)
-        # FIXME: temporary solution to retrieving the coordinates
-        self._store_coords = self.store[self._active_track].coords
 
+        lengths = self.store["contig_length"].values
         self._genome = Genome(
-            contigs=self.store[self._active_track].contigs.values,
-            offsets=self.store[self._active_track].offsets.values,
+            contigs=[str(c) for c in self.store["contig_id"].values],
+            offsets=np.concatenate([[0], np.cumsum(lengths)]),
         )
+        names = _track_names(self.store)
+        if not names:
+            raise ValueError(f"{self._path} has no track of dims (position, <column>)")
+        self._active_track = _default_track(self.store, names)
 
-        names = sorted(self.store.keys())
-        raw = xr.open_datatree(self._path, engine="zarr", chunks={})
         # Summary tracks are recognised by their attrs, never by name
         summary_tracks = {
-            n: Track.from_tree(n, self.store[n], raw)
+            n: Track.from_dataset(n, self.store)
             for n in names
-            if "perbase:source_track" in raw.children[n].attrs
+            if config.ATTR_SOURCE_TRACK in self.store[n].attrs
         }
         summaries = find_summaries(summary_tracks.values())
         self.tracks = {
             n: summary_tracks[n]
             if n in summary_tracks
-            else Track.from_tree(
-                n, self.store[n], raw, summaries=summaries.get(n, Summaries())
+            else Track.from_dataset(
+                n, self.store, summaries=summaries.get(n, Summaries())
             )
             for n in names
         }
@@ -161,15 +160,12 @@ class DataStore:
     @functools.cached_property
     def samples(self) -> npt.NDArray:
         """All samples in the dataset"""
-        # FIXME: temporary hack to avoid KeyError when the sample
-        # dimension is not present in the coordinates
-        try:
-            return np.asarray(self._store_coords["sample"].values)
-        except KeyError:
+        if "sample" not in self.store.coords:
             logger.warning(
                 "Sample dimension not found in coordinates; returning empty array."
             )
-            return np.asarray([])
+            return np.asarray([], dtype=str)
+        return np.asarray(self.store["sample"].values.tolist(), dtype=str)
 
     @functools.cached_property
     def n_samples(self) -> int:
@@ -251,7 +247,7 @@ class DataStore:
         }
 
     def summaries_of(self, track_name: str) -> Summaries:
-        """Summary tracks computed from `track_name` (via `perbase:source_track`)."""
+        """Summary tracks computed from `track_name` (via `pbview:source_track`)."""
         return self.tracks[track_name].summaries
 
     @functools.cached_property

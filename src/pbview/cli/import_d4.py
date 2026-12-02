@@ -7,8 +7,8 @@ from pbview.logging import cli_logger as logger
 from pbview.logging import log_level
 
 from ._common import (
-    chunk_size_option,
     d4_argument,
+    layout_options,
     path_argument,
     progress_option,
     track_name_option,
@@ -23,16 +23,23 @@ from ._common import (
 @track_name_option()
 @log_level()
 @progress_option()
-@chunk_size_option(default=None)
+@layout_options()
 def import_d4(
     path: Path | str,
     d4files: list[Path] | list[str],
     track_name: str,
     workers: int,
     progress: bool,
-    chunk_size: int | None,
+    chunk: int | None,
+    shard: int | None,
+    shard_columns: int | None,
 ) -> None:
-    """Import d4 files into a pbzarr store."""
+    """Import d4 files into a pbzarr store.
+
+    The store is created from the files, or the track is added to an existing
+    store. The layout of the track follows pbzarr unless --chunk, --shard or
+    --shard-columns say otherwise.
+    """
     if len(d4files) == 0:
         logger.error("Provide at least one d4 source file to import")
         return
@@ -42,5 +49,7 @@ def import_d4(
         track=track_name,
         workers=workers,
         progress=progress,
-        chunk_size=chunk_size,
+        chunk=chunk,
+        shard=shard,
+        shard_columns=shard_columns,
     )

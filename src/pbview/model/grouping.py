@@ -8,14 +8,16 @@ A grouping is a boolean (column, group) membership `DataArray`, for example
   with the single set `ALL` (`IDENTITY_DIM`, `config.DEFAULT_GROUPING_SET`).
   It is computed from the column labels and never stored. A track whose
   column dim is already `identity` has none.
-- Stored groupings are user-supplied only. They live in
-  `/{track}/_meta/column_groupings` (one variable `<group_dim>_membership`
-  per group dim) and are written with `write_column_groupings`. They always
-  contain an all-True `ALL` set (`ensure_all_set`) and cannot use the
-  reserved dim `identity`.
+- Stored groupings are user-supplied only. A grouping is an array directly
+  under the root of the store, `<group_dim>_membership` with dims
+  `(column_dim, group_dim)`, next to the label array `<group_dim>`. Every
+  track that has the column dim has the grouping. They are read with
+  `read_groupings` and written with `write_groupings`, always contain an
+  all-True `ALL` set (`ensure_all_set`) and cannot use the reserved dim
+  `identity`.
 - A summary track's column dim is the group dim of the grouping it was
   computed from (`identity` when there is no user grouping), and
-  `perbase:source_grouping_hash` (`grouping_hash`) detects staleness.
+  `pbview:source_grouping_hash` (`grouping_hash`) detects staleness.
 """
 
 from __future__ import annotations
@@ -33,9 +35,12 @@ import pandas as pd
 import xarray as xr
 
 from pbview import config
+from pbview.logging import app_logger as logger
+from pbview.storage import drop_dimension, write_arrays
 
 GROUPING_NAME = "column_groupings"
 IDENTITY_DIM = "identity"
+MEMBERSHIP_SUFFIX = "_membership"
 
 
 def grouping_hash(grouping: xr.DataArray) -> str:
@@ -154,24 +159,55 @@ def ensure_all_set(
     return xr.concat([all_, membership], dim=group_dim)
 
 
-def write_column_groupings(
-    store, track: str, groupings: Iterable[xr.DataArray]
-) -> None:
-    """Write membership to /{track}/_meta/column_groupings"""
+def membership_name(group_dim: str) -> str:
+    """Name of the array that holds the grouping of `group_dim`."""
+    return f"{group_dim}{MEMBERSHIP_SUFFIX}"
+
+
+def read_groupings(store: xr.Dataset) -> tuple[xr.DataArray, ...]:
+    """The groupings of an opened pbzarr store.
+
+    The boolean arrays `<group_dim>_membership` of two dimensions, the
+    column dim first, that have no genomic dimension.
+    """
+    found = []
+    for name, array in store.data_vars.items():
+        if array.ndim != 2 or array.dtype != bool:
+            continue
+        if name == membership_name(array.dims[1]) and array.dims[0] != "position":
+            found.append(array.compute())
+    return tuple(found)
+
+
+def write_groupings(path, groupings: Iterable[xr.DataArray]) -> xr.Dataset | None:
+    """Write groupings to the root of a store.
+
+    A grouping that the store already has is left alone. One whose group dim
+    is in the store with other members is replaced, and with it everything
+    that uses the group dim, which is stale: the summary tracks made from the
+    old grouping.
+    """
+    import pbzarr
+
     groupings = tuple(groupings)
     for g in groupings:
         if g.ndim != 2:
             raise ValueError(f"Grouping must be 2-d, got {g.dims}")
         if g.dims[1] == IDENTITY_DIM:
             raise ValueError(f"group_dim {IDENTITY_DIM!r} is reserved; it is derived")
-    if not groupings:
-        return
-    groupings = tuple(ensure_all_set(g) for g in groupings)
-    ds = xr.merge(
-        [g.rename(f"{g.dims[1]}_membership") for g in groupings],
-        join="exact",
-    )
-    ds.to_zarr(store, group=f"{track}/_meta/{GROUPING_NAME}", mode="w")
+    store = pbzarr.open(path)
+    for grouping in (ensure_all_set(g) for g in groupings):
+        group_dim = grouping.dims[1]
+        name = membership_name(group_dim)
+        grouping = grouping.rename(name)
+        stored = {g.dims[1]: g for g in read_groupings(store)}.get(group_dim)
+        if stored is not None and grouping_hash(stored) == grouping_hash(grouping):
+            continue
+        if group_dim in store.dims:  # labels or members change
+            dropped = drop_dimension(path, group_dim)
+            logger.info("Replacing the grouping %r: removed %s", group_dim, dropped)
+        store = write_arrays(path, {name: grouping})
+    return store
 
 
 def validate_grouping(

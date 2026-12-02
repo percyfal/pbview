@@ -43,12 +43,18 @@ DEFAULT_GROUPING_SET = "ALL"
 SUMMARY_SUM = "preprocess_sum"
 SUMMARY_MISSINGNESS = "preprocess_missingness"
 
+# Attributes of the arrays that pbview writes to a store: how a summary track
+# was made and from what (pbzarr leaves the attributes of an array alone)
+ATTR_SOURCE_TRACK = "pbview:source_track"
+ATTR_PROVENANCE = "pbview:provenance"
+ATTR_COLUMN_DIM = "pbview:column_dim"
+ATTR_SOURCE_GROUPING_HASH = "pbview:source_grouping_hash"
+ATTR_MISSING_CUTOFF = "pbview:missing_cutoff"
+
 # Chunking
 
-MIN_POSITION_CHUNK_SIZE = int(os.environ.get("PBVIEW_MIN_POSITION_CHUNK_SIZE", 100_000))
+# Size in bytes of the blocks that a histogram reads at a time
 TARGET_BYTES: int = int(os.environ.get("PBVIEW_TARGET_BYTES", 100_000_000))
-# Bytes per value of an imported track (pbzarr stores d4 coverage as int32)
-DEFAULT_ITEMSIZE: int = 4
 MAX_COVERAGE_BIN: int = int(os.environ.get("PBVIEW_MAX_COVERAGE_BIN", 100_000))
 MAX_COVERAGE_PER_SAMPLE: int = int(
     os.environ.get("PBVIEW_MAX_COVERAGE_PER_SAMPLE", 100)
@@ -60,10 +66,9 @@ MAX_POSITIONS: int = int(os.environ.get("PBVIEW_MAX_POSITIONS", 50_000_000))
 PCA_WINDOW_SIZE: int = int(os.environ.get("PBVIEW_PCA_WINDOW_SIZE", 10_000))
 
 
-# FIXME (pbzarr>0.6): the spatial dimensions will be accessible from
-# the root node
-# Spatial dimensions
-SPATIAL_DIMS = ["position", "contig", "contig_boundary"]
+# Dimensions of a track that are not its columns: the position axis, and
+# the contig axis of the reference
+SPATIAL_DIMS = ["position", "contig"]
 
 # Schema
 SCHEMA_VERSION = 1

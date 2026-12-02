@@ -1,6 +1,5 @@
-import hashlib
-
 import numpy as np
+import pbzarr
 import xarray as xr
 
 from pbview import config
@@ -8,51 +7,9 @@ from pbview.model.grouping import (
     ensure_all_set,
     grouping_hash,
     identity_grouping,
-    write_column_groupings,
+    write_groupings,
 )
-
-
-def genome_checksum(contigs, offsets):
-    """Compute a checksum for a list of contigs and offsets"""
-    records = sorted(zip(contigs, np.diff(offsets)), key=lambda item: item[0].encode())
-    payload = "".join(f"{name}\t{int(length)}\n" for name, length in records)
-    return "md5:" + hashlib.md5(payload.encode()).hexdigest()
-
-
-def update_dataset_attrs(ds: xr.Dataset, **kwargs) -> xr.Dataset:
-    """Update dataset attributes with default values.
-
-    Custom values can be provided as keyword arguments.
-    """
-    attrs = dict(
-        {
-            "zarr_conventions": [{"uuid": "test-perbase", "name": "perbase"}],
-            "perbase:version": "0.4",
-            "perbase:coordinates": "0-based-half-open",
-            "perbase:genome_checksum": genome_checksum(
-                ds.contigs.values, ds.offsets.values
-            ),
-        },
-        **kwargs,
-    )
-    ds.attrs.update(attrs)
-    return ds
-
-
-def update_datatree_root_attrs(dt: xr.DataTree, **kwargs) -> xr.DataTree:
-    """Update datatree root attributes with default values.
-
-    Custom values can be provided as keyword arguments.
-    """
-    attrs = dict(
-        {
-            "zarr_conventions": [{"uuid": "test-perbase", "name": "perbase"}],
-            "perbase:kind": "collection",
-        },
-        **kwargs,
-    )
-    dt.attrs.update(attrs)
-    return dt
+from pbview.storage import write_arrays
 
 
 def make_track_group(
@@ -62,102 +19,76 @@ def make_track_group(
     offsets: np.ndarray,
     column_dim: str = "sample",
     column_values: np.ndarray = None,
-) -> xr.DataTree:
-    """Make track data group"""
-    ds = xr.Dataset(
+) -> xr.Dataset:
+    """A track as a dataset: `values` of (position, column) and the reference"""
+    return xr.Dataset(
         data_vars={"values": (("position", column_dim), values.T)},
         coords={
             column_dim: (column_dim, column_values),
-            "contigs": ("contig", contigs),
-            "offsets": ("contig_boundary", offsets),
+            "contig_id": ("contig", contigs),
+            "contig_length": ("contig", np.diff(offsets)),
         },
     )
-    dt = xr.DataTree(update_dataset_attrs(ds))
-    return dt
 
 
-def make_pbzarr_datatree(track_name: str = "depth", **kwargs):
-    """Make pbzarr data tree with one dataset track"""
-    ds = make_track_group(**kwargs)
-    dt = xr.DataTree.from_dict({track_name: ds})
-    dt = update_datatree_root_attrs(dt)
-    return dt
+def make_pbzarr_datatree(track_name: str = "depth", **kwargs) -> xr.DataTree:
+    """The numbers of a tiny track in memory, as a tree with the track as a node.
+
+    The tests read the raw values from it as `tree["depth"]["values"]`.
+    """
+    return xr.DataTree.from_dict({track_name: make_track_group(**kwargs)})
 
 
-def _attach_summary(
-    tree: xr.DataTree,
+def _summary(
     *,
-    name: str,
-    provenance: str,
+    values: np.ndarray,
     membership: xr.DataArray,
     reduce,
     track_name: str,
+    provenance: str,
     **attrs,
-) -> xr.DataTree:
-    """Attach a per-sample-set summary track reduced over `sample`."""
-    values = tree[track_name]["values"].values  # (position, sample)
-    coords = tree[track_name].coords
+) -> xr.DataArray:
+    """A per-sample-set summary track reduced over the columns of `values`."""
     _, group_dim = membership.dims
     groups = membership[group_dim].values
     data = np.stack(
         [reduce(values[:, membership.sel({group_dim: g}).values]) for g in groups],
         axis=1,
-    )
-    ds = xr.Dataset(
-        data_vars={"values": (("position", group_dim), data)},
-        coords={
-            group_dim: (group_dim, groups),
-            "contigs": ("contig", coords["contigs"].values),
-            "offsets": ("contig_boundary", coords["offsets"].values),
-        },
-    )
-    tree[name] = update_dataset_attrs(
-        ds,
-        **{
-            "perbase:provenance": provenance,
-            "perbase:column_dim": group_dim,
-            "perbase:source_track": track_name,
-            "perbase:source_grouping_hash": grouping_hash(membership),
-            "perbase:genome_checksum": tree[track_name].attrs[
-                "perbase:genome_checksum"
-            ],
+    ).astype(np.int32)
+    return xr.DataArray(
+        data,
+        dims=("position", group_dim),
+        coords={group_dim: groups},
+        attrs={
+            config.ATTR_PROVENANCE: provenance,
+            config.ATTR_COLUMN_DIM: group_dim,
+            config.ATTR_SOURCE_TRACK: track_name,
+            config.ATTR_SOURCE_GROUPING_HASH: grouping_hash(membership),
             **attrs,
         },
     )
-    return tree
 
 
-def attach_sum(
-    tree: xr.DataTree,
-    membership: xr.DataArray,
-    track_name: str = "depth",
-    name: str | None = None,
-) -> xr.DataTree:
-    return _attach_summary(
-        tree,
-        name=name or f"{track_name}_sum",
-        provenance=config.SUMMARY_SUM,
+def sum_summary(values, membership, track_name="depth") -> xr.DataArray:
+    return _summary(
+        values=values,
         membership=membership,
         reduce=lambda x: x.sum(axis=1),
         track_name=track_name,
+        provenance=config.SUMMARY_SUM,
     )
 
 
-def attach_missingness(
-    tree: xr.DataTree,
-    membership: xr.DataArray,
-    missing_cutoff: int = 3,
-    track_name: str = "depth",
-    name: str | None = None,
-) -> xr.DataTree:
-    return _attach_summary(
-        tree,
-        name=name or f"{track_name}_missing_cutoff={missing_cutoff}",
-        provenance=config.SUMMARY_MISSINGNESS,
+def missingness_summary(
+    values, membership, missing_cutoff=3, track_name="depth"
+) -> xr.DataArray:
+    return _summary(
+        values=values,
         membership=membership,
         reduce=lambda x: (x <= missing_cutoff).sum(axis=1),
         track_name=track_name,
-        **{"perbase:missing_cutoff": missing_cutoff},
+        provenance=config.SUMMARY_MISSINGNESS,
+        **{config.ATTR_MISSING_CUTOFF: missing_cutoff},
     )
 
 
@@ -169,22 +100,39 @@ def make_store(
     with_missing: bool = False,
     track_name: str = "depth",
 ):
-    """Write a tiny pbzarr store. Groupings are built in memory.
+    """Write a tiny pbzarr store (format 0.5). Groupings are built in memory.
 
     Only user-supplied groupings are stored; the identity is derived.
     """
     tree = tiny_datatree(track_name=track_name)
-    samples = tree[track_name].coords["sample"].values
+    track = tree[track_name]
+    samples = track.coords["sample"].values
+    values = track["values"].values  # (position, sample)
+    reference = dict(
+        zip(
+            track.coords["contig_id"].values.tolist(),
+            track.coords["contig_length"].values.tolist(),
+        )
+    )
+    pbzarr.create(path, reference=reference)
+    depth = xr.DataArray(
+        values.astype(np.int32),
+        dims=("position", "sample"),
+        coords={"sample": samples},
+    )
+    write_arrays(path, {track_name: depth})
     stored = None if sample_sets is None else ensure_all_set(sample_sets)
-    source = stored if stored is not None else identity_grouping(samples, "sample")
-    tree[track_name].attrs["perbase:grouping_hash"] = grouping_hash(source)
-    if with_sum:
-        attach_sum(tree, source, track_name=track_name)
-    if with_missing:
-        attach_missingness(tree, source, track_name=track_name)
-    tree.to_zarr(path)
     if stored is not None:
-        write_column_groupings(path, track_name, [stored])
+        write_groupings(path, [stored])
+    source = stored if stored is not None else identity_grouping(samples, "sample")
+    if with_sum:
+        write_arrays(
+            path,
+            {f"{track_name}_sum": sum_summary(values, source, track_name)},
+        )
+    if with_missing:
+        name = f"{track_name}_missing_cutoff=3"
+        write_arrays(path, {name: missingness_summary(values, source, 3, track_name)})
     return path
 
 

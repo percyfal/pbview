@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pbzarr
 
-from pbview import config
 from pbview.logging import cli_logger as logger
-from pbview.model.chunking import position_chunk_size
 
 
 def ingest(
@@ -15,58 +13,50 @@ def ingest(
     track: str = "depth",
     workers: int = 1,
     progress: bool = True,
-    chunk_size: int | None = None,
+    chunk: int | None = None,
+    shard: int | None = None,
+    shard_columns: int | None = None,
 ) -> None:
-    """Import d4 files to pbzarr store.
+    """Import d4 files to a pbzarr store.
 
-    This function will create a new pbzarr store at `path` and add
-    tracks by importing data from the specified sources.
+    The store is created from the headers of the files when `path` does not
+    exist; otherwise the track is added to it. The samples are named after the
+    files, without `.per-base.d4`.
+
+    The layout of the track is that of pbzarr unless given: `chunk` is the
+    positions of an inner chunk (65,536), `shard` the inner chunks of a shard
+    along the positions (1,024) and `shard_columns` the columns of a shard
+    (16). An inner chunk is always one column wide.
     """
-    # Create the pbzarr store
-    if Path(path).exists():
-        logger.debug("Path %s already exists, not creating store", path)
-    else:
-        logger.info("Creating pbzarr store at %s", path)
-        pbzarr.create_store(path)
-
     sources: list[tuple[str, str]] = []
     for fn in d4:
-        if not re.search(r".d4$", fn):
+        if not re.search(r"\.d4$", str(fn)):
             raise ValueError(f"Input file {fn} does not have .d4 extension")
-        fn = Path(fn)
-        sample = re.sub(".per-base.d4", "", fn.name)
+        sample = re.sub(r"\.per-base\.d4$|\.d4$", "", Path(fn).name)
         sources.append((str(fn), sample))
-    n_samples = len(sources)
-    if chunk_size is None:
-        chunk_size = position_chunk_size(
-            n_samples,
-            config.DEFAULT_ITEMSIZE,
-            config.TARGET_BYTES,
-            config.MIN_POSITION_CHUNK_SIZE,
-        )
 
-    # Import data into the store
     logger.info(
-        "Importing %i data sources with chunks of %i positions x %i samples (%.0f MB)",
-        n_samples,
-        chunk_size,
-        n_samples,
-        chunk_size * n_samples * config.DEFAULT_ITEMSIZE / 1e6,
+        "Importing %i data sources to track %r of %s", len(sources), track, path
     )
     try:
-        pbzarr.import_d4(
-            destination=str(path),
-            track=track,
-            sources=sources,
-            workers=workers,
+        report = pbzarr.import_d4(
+            path,
+            track,
+            sources,
+            dim="sample",
+            threads=workers,
+            chunk=chunk,
+            shard=shard,
+            shard_columns=shard_columns,
             progress=progress,
-            chunk_size=chunk_size,
-            column_dim="sample",
-            column_chunk_size=n_samples,
         )
-    except pbzarr.PbzError as e:
+    except (pbzarr.PbzError, ValueError, FileNotFoundError) as e:
         logger.error("Error importing d4 files: %s", e)
         raise
-    except Exception as e:
-        logger.error("Error importing d4 files: %s", e)
-        raise
+    logger.info(
+        "Imported %d positions: %d chunks written, %d skipped, in %.1f s",
+        report["positions"],
+        report["chunks_written"],
+        report["chunks_skipped"],
+        report["wall_seconds"],
+    )
