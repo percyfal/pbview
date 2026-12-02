@@ -35,22 +35,17 @@ the columns of a track are grouped into smaller analysis units. The
 immediate consequence is that track genome coordinates must be shared
 among tracks and their summaries. Therefore, pbview makes the
 assumption that the reference coordinate system is shared among
-**all** tracks, in contrast to the current PBZ specification (v0.4)
-where each track owns its own genome. Spatial selections are global
-and should have identical effects on all tracks (the genome is read
-from one track and is not currently checked against the others). This
-convention separates global spatial selections from column selections that apply
-to individual tracks (see following paragraph).
-
-> [!NOTE]
-> Although the current PBZ specification lets tracks own their own
-> genomes, this may change to a global coordinate system sitting at
-> the root in future versions, in line with the pbview data model.
+**all** tracks. From PBZ format 0.5 (pbzarr 0.9) this is how a store
+is laid out: the reference (`contig_id`, `contig_length`) sits in the
+root and every track is an array over its `position` axis. Spatial
+selections are global and have identical effects on all tracks. This
+convention separates global spatial selections from column selections
+that apply to individual tracks (see following paragraph).
 
 ### Arbitrary column dimensions
 
-Whereas a pbzarr `pbz` track contains `values` with dimensions
-`(position, sample)`, pbview allows arbitrary column dimension names,
+Whereas a pbzarr track has dimensions `(position, sample)`, pbview
+allows arbitrary column dimension names,
 `<column_dim>` (the `position` dimension is shared among all tracks).
 Commonly, `<column_dim>=sample`. The data model and the selection
 layer treat all column dimension names alike, but the current app
@@ -74,33 +69,32 @@ column.
 
 ### Extension: track metadata
 
-Whereas the previous conventions are all compatible with the current
-`pbz` data model, pbview adds metadata in two places. Groupings are
-stored in `<track>/_meta/column_groupings`. Summary tracks record
-their origin in attributes (`perbase:source_track`,
-`perbase:provenance`, `perbase:source_grouping_hash` and, for
-missingness, `perbase:missing_cutoff`), so they are found by their
-attributes and never by name. An example for sequencing coverage is
-shown below:
+Everything pbview adds is an ordinary array or attribute of the
+store, so a pbzarr reader sees them as tracks. Groupings are boolean
+arrays `<group_dim>_membership` of dimensions `(column, group)` in the
+root, next to the label array of the group dim. Summary tracks record
+their origin in attributes (`pbview:source_track`,
+`pbview:provenance`, `pbview:column_dim`,
+`pbview:source_grouping_hash` and, for missingness,
+`pbview:missing_cutoff`), so they are found by their attributes and
+never by name. An example for sequencing coverage is shown below:
 
 ```text
 example.pbz/
-├── zarr.json                  # root marker + consolidated metadata
-├── depth/
-│   ├── _meta
-│   │   └── column_groupings   # xr.Dataset, (sample, sample_set) grouping
-│   ├── zarr.json              # perbase: interpretation attributes
-│   ├── values                 # (ΣL, n_columns), (position, sample)
-│   ├── offsets                # int64[k + 1], (contig_boundary,)
-│   ├── contigs                # vlen-utf8[k], (contig,)
-│   └── sample                 # vlen-utf8[n_columns], (sample,)
-└── depth_sum/
-    ├── zarr.json              # perbase:source_track, provenance, ...
-    ├── values                 # (ΣL, n_groups), (position, sample_set)
-    ├── offsets
-    ├── contigs
-    └── sample_set             # vlen-utf8[n_groups], (sample_set,)
+├── zarr.json                      # consolidated metadata
+├── contig_id                      # (contig,)
+├── contig_length                  # int64, (contig,)
+├── sample                         # labels, (sample,)
+├── depth                          # (ΣL, n_samples), (position, sample)
+├── sample_set                     # labels, (sample_set,)
+├── sample_set_membership          # bool, (sample, sample_set)
+├── depth_sum                      # (ΣL, n_sets), (position, sample_set)
+│                                  #   pbview:source_track, provenance, ...
+└── depth_missing_cutoff=3         # (ΣL, n_sets), (position, sample_set)
 ```
+
+Stores of the previous format (0.4, one group for each track) are not
+read; import the data again.
 
 ## Workflow example: accessibility masks
 
