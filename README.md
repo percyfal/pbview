@@ -126,12 +126,12 @@ development).
 pbview import --track-name depth datastore tests/data/s[1-7].per-base.d4
 ```
 
-Every chunk of the track holds all samples. The number of positions
-per chunk is chosen so that a chunk is about 100 MB uncompressed
-(`PBVIEW_TARGET_BYTES`), but never below 100,000 positions
-(`PBVIEW_MIN_POSITION_CHUNK_SIZE`), which gives chunks above 100 MB
-for more than about 250 samples. Set the number of positions with
-`--chunk-size`.
+A sample is stored apart from the others: an inner chunk holds 65,536
+positions of one sample (`--chunk`), and a shard, which is a file,
+holds 1,024 inner chunks of 16 samples (`--shard`, `--shard-columns`).
+The viewer reads a track in blocks of one sample and 2,097,152
+positions (`PBVIEW_READ_POSITIONS`), so a selection of a few samples
+reads only their chunks.
 
 ### 2. Data preprocessing
 

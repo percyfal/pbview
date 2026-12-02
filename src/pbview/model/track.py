@@ -35,7 +35,6 @@ from pbview.model.grouping import (
     validate_track_groupings,
 )
 
-from .chunking import optimal_chunks_dask
 from .histogram import fold_hist
 from .pca import PcaResult, pca_from_moments, window_moments, window_starts
 
@@ -130,7 +129,6 @@ class Track:
     stored: tuple[xr.DataArray, ...] = field(default=(), kw_only=True)
     summaries: Summaries = field(default_factory=Summaries, kw_only=True)
 
-    TARGET_BYTES = config.TARGET_BYTES
     SPATIAL_DIMS = config.SPATIAL_DIMS
 
     def __post_init__(self):
@@ -167,11 +165,22 @@ class Track:
         return tuple(self._groupings)
 
     @classmethod
-    def from_dataset(cls, name: str, store: xr.Dataset, **kwargs) -> "Track":
+    def from_dataset(
+        cls,
+        name: str,
+        store: xr.Dataset,
+        *,
+        read_positions: int | None = None,
+        **kwargs,
+    ) -> "Track":
         """The track `name` of a pbzarr store opened with `pbzarr.open`.
 
         The groupings of the store that are for the column dim of the track
-        are its stored groupings.
+        are its stored groupings. With `read_positions`, the track is read in
+        blocks of that many positions and one column; `store` should then be
+        opened with `chunks=None`, so that a block reads its own chunks only
+        (the default blocks hold all columns, and a selection of one sample
+        would read them all).
         """
         array = store[name]
         if array.ndim != 2 or array.dims[0] != "position":
@@ -183,6 +192,8 @@ class Track:
             contig_id=store["contig_id"], contig_length=store["contig_length"]
         )
         data.attrs = dict(array.attrs)
+        if read_positions:
+            data = data.chunk({array.dims[0]: read_positions, array.dims[1]: 1})
         column_dim = data.attrs.get(config.ATTR_COLUMN_DIM, array.dims[1])
         stored = tuple(g for g in read_groupings(store) if g.dims[0] == column_dim)
         return cls(name, data, stored=stored, **kwargs)
@@ -597,19 +608,14 @@ class Track:
             )
         return select_data(self.data, resolved)
 
-    def _optimal_chunks(self, reduce_along: str) -> dict:
-        """Return optimal chunk sizes for a dask array based on target bytes."""
-        logger.debug(
-            "Calculating optimal chunks for target bytes: %s", self.TARGET_BYTES
-        )
-        return optimal_chunks_dask(self.data["values"], reduce_along, self.TARGET_BYTES)
-
     @property
     def _hist_view(self):
-        """Rechunk data for histogram calculations.
-        Ensure chunks are across all samples."""
-        logger.debug("Rechunking data for histogram calculations")
-        return self.data.chunk(self._optimal_chunks(self.column_dim))
+        """The data that histograms are computed from.
+
+        A raw track is read in blocks of one column (see
+        `Track.from_dataset`), so a selection reads only its columns.
+        """
+        return self.data
 
     @lru_cache(maxsize=64)
     def _coverage_hist_cached(

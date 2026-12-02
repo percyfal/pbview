@@ -53,8 +53,10 @@ ATTR_MISSING_CUTOFF = "pbview:missing_cutoff"
 
 # Chunking
 
-# Size in bytes of the blocks that a histogram reads at a time
-TARGET_BYTES: int = int(os.environ.get("PBVIEW_TARGET_BYTES", 100_000_000))
+# Positions in the blocks that raw tracks are read in, one column each: a
+# selection of a few samples then reads only their chunks. A block is 8 MiB
+# of int32 per column, and 32 columns together are a quarter of a GiB.
+READ_POSITIONS: int = int(os.environ.get("PBVIEW_READ_POSITIONS", 2_097_152))
 MAX_COVERAGE_BIN: int = int(os.environ.get("PBVIEW_MAX_COVERAGE_BIN", 100_000))
 MAX_COVERAGE_PER_SAMPLE: int = int(
     os.environ.get("PBVIEW_MAX_COVERAGE_PER_SAMPLE", 100)
