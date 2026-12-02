@@ -37,6 +37,19 @@
 
 ## Other
 
+- [x] the threshold export records only the thresholds. Done:
+      `thresholds.report.yml` next to it (app button `Export report`,
+      and `pbview preprocess thresholds -o`): genome and selection, and
+      for each sample set its size, the thresholds, the statistics and
+      the suggested cutoffs; see `docs/design.md`
+- [ ] the threshold report is not read by any command, and
+      `mask generate` stores only the thresholds in the mask's attrs;
+      an option to attach the report as provenance would close the loop
+- [ ] the report gives what the coverage thresholds keep and what the
+      missingness threshold keeps separately, as the tables do, not the
+      combined accessible genome (needs the joint filter; see the
+      FIXME in `view/track.py`)
+
 - [ ] PCA: contigs shorter than the window size, and the positions of a
       contig that do not fill a window, are not used; a sample in
       several sample sets is coloured by its first set (not `ALL`); the

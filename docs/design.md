@@ -122,7 +122,10 @@ column and group queries (`resolve_columns`, `n_selected`, `groups`,
 (`coverage_hist`, `missingness_hist`, `sum_hist`, `contig_mean_coverage`).
 A histogram uses the precomputed summary when the selection equals one
 group exactly, and the raw data otherwise. Computations live on `Track`,
-not in the views.
+not in the views. The histograms of a summary are cached on their
+arguments, and the whole genome is one key whichever way it is asked for
+(no intervals, or intervals that cover every position), so the defaults,
+the pages and the threshold report share one pass over the data.
 
 ## State and views
 
@@ -139,6 +142,9 @@ not in the views.
   then call the `Track` computation. `DataStoreView` coordinates the
   pages (`SummaryPage`, `TrackCoveragePage`, `TrackMissingnessPage`) and
   the sidebar (`CoordinatesView`, whose table is `selection_overview`).
+  The statistics in the two indicator tables are plain functions of a
+  histogram (`pbview.model.indicators`), so they do not depend on the
+  reactive plumbing; the threshold report uses the same functions.
 - There is one `DataStore` per `serve` process, shared by sessions, and
   one `DataStoreView` (state, pages, Bokeh figures) per session. A Bokeh
   model belongs to one document, so views built once and served to every
@@ -186,6 +192,76 @@ warning for anything but a loopback address, and
 `--allow-websocket-origin` adds hosts that may open the websocket, for
 a forwarded port that differs from the one served on; `localhost` and
 the port served on are always allowed.
+
+## Threshold files
+
+`thresholds.yml` is what `pbview mask generate` reads: for each sample
+set `missing_cutoff`, `lower_coverage`, `upper_coverage` and
+`max_missing_samples` (`ThresholdProfile`, `SampleSetThresholds`, schema
+`SCHEMA_VERSION`). It holds nothing else, so it can be edited by hand
+and parsed simply.
+
+`thresholds.report.yml`, written next to it (`report_path_for`), is a
+snapshot of the state the thresholds were chosen in
+(`pbview.model.report`, own schema `REPORT_SCHEMA_VERSION`). Nothing
+reads it back, it is not meant to be edited, and it carries a copy of
+the thresholds it was computed with, so it is complete by itself. The
+app writes it from the current selection (`Export report`, built from
+`report_from_state`); `pbview preprocess thresholds -o` writes it for the
+whole genome and all samples (`report_from_defaults`).
+
+```yaml
+schema_version: 1
+dataset_id: …
+track: depth
+pbview_version: 0.1.0a5
+created: '2026-12-01T12:00:00+00:00'
+estimated: false          # or {max_positions: 50000000, stride: 14}
+genome:
+  size: 659569169         # all contigs
+  n_contigs: 16073
+  selected_contigs: 43
+  selected_size: 599785793
+  min_contig_length: 1000000
+  max_contig_length: null
+  contigs: all within the length filter   # "all", or the selected names
+  samples: 32             # selected
+  samples_total: 32
+sample_sets:
+  ALL:
+    sample_size: 32       # selected samples in the set
+    sample_size_total: 32
+    thresholds: {…}       # the thresholds file, and the same by sample
+    coverage:
+      mean: …
+      median: …
+      std: …
+      suggested: {mean_60: …, mean_70: …, mean_80: …, mean_90: …,
+                  median_plus_1std: …, median_plus_2std: …}
+      accessible_bp: …
+      frac_active_genome: …   # of the selected contigs
+      frac_full_genome: …     # of all contigs
+    missingness:
+      accessible_bp: …
+      frac_active_genome: …
+      frac_full_genome: …
+```
+
+- The numbers are those of the Coverage and Missingness tables, for the
+  same selection and the same bins, computed by `build_report` through
+  the cached `Track.coverage_hist_many` and `missingness_hist_many`; a
+  report written after the pages have shown their tables needs no new
+  pass. With `--max-positions` sampling the histograms are estimates;
+  `estimated` says so and gives the stride.
+- `accessible_bp` and the fractions are per criterion, as in the tables:
+  what the coverage thresholds keep, and what the missingness threshold
+  keeps, not their combination.
+- `genome.contigs` is a list of names only when the length filter does
+  not give the selection (contigs picked in the plot); otherwise the
+  filter and the counts are the record.
+- A sample set without selected samples has `sample_size: 0` and no
+  `coverage` or `missingness` (`null`).
+- Floats are rounded (3 decimals; fractions 6), so the file is readable.
 
 ## Testing
 
