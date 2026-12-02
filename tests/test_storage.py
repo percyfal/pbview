@@ -78,3 +78,15 @@ def test_drop_dimension_removes_what_depends_on_it(path):
     assert array_names(path) == ["contig_id", "contig_length", "depth", "sample"]
     store = pbzarr.open(path)
     assert "sample_set" not in store.dims
+
+
+def test_lazy_arrays_are_written_in_whole_shards(tmp_path):
+    # Dask chunks (5 positions) are smaller than a shard (16 positions)
+    p = tmp_path / "s.zarr"
+    _helpers.make_store(p)
+    lazy = _array(3).chunk({"position": 5})
+    encoding = {"x": {"chunks": (4, 1), "shards": (16, 3)}}
+    write_arrays(p, {"x": lazy}, encoding=encoding)
+    stored = pbzarr.open(p)["x"].values
+    assert stored.shape == (24, 3)
+    assert (stored == 1).all()
