@@ -2,15 +2,18 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
-import numpy as np
+import pbzarr
 import xarray as xr
+import zarr
 from dask.diagnostics import ProgressBar
 
-from pbview.config import SCHEMA_VERSION
+from pbview import config
 from pbview.logging import cli_logger as logger
+from pbview.model.coordinates import Genome
 from pbview.model.datastore import DataStore
 from pbview.model.thresholds import ThresholdProfile
 from pbview.model.track import MissingSummaryError
+from pbview.storage import layout, write_arrays
 
 
 def _stack(arrays: list[xr.DataArray], sample_sets: list[str]) -> xr.DataArray:
@@ -19,7 +22,10 @@ def _stack(arrays: list[xr.DataArray], sample_sets: list[str]) -> xr.DataArray:
     )
 
 
-def _build_mask_dataset(results, base_coords, thresholds, cutoffs=None):
+LAYERS = ("excluded_missing", "excluded_coverage", "accessible")
+
+
+def _build_mask_dataset(results, thresholds, cutoffs=None):
     """Build a dataset of boolean masks over positions.
 
     A mask here means a boolean array across positions. The polarity
@@ -30,14 +36,13 @@ def _build_mask_dataset(results, base_coords, thresholds, cutoffs=None):
 
     results: {sample_set: {"excluded_missing": arr, "excluded_coverage": arr,
                            "accessible": arr}}
-    base_coords: dict of coords from the active track
     cutoffs: with cutoffs, "excluded_missing" and "accessible" are
         instead {missing cutoff: arr} and get a `missing_cutoff` dimension
 
     """
     sample_sets = list(results)
     ds = {}
-    for layer in ["excluded_missing", "excluded_coverage", "accessible"]:
+    for layer in LAYERS:
         if cutoffs is not None and layer != "excluded_coverage":
             stacked = xr.concat(
                 [
@@ -53,28 +58,35 @@ def _build_mask_dataset(results, base_coords, thresholds, cutoffs=None):
             stacked = stacked.transpose("position", "sample_set")
         ds[layer] = stacked.astype(bool)
 
-    attrs = {"schema_version": SCHEMA_VERSION, "thresholds": thresholds.to_dict()}
+    attrs = {
+        config.ATTR_MASK_SCHEMA_VERSION: config.SCHEMA_VERSION,
+        config.ATTR_MASK_THRESHOLDS: thresholds.to_dict(),
+    }
     if cutoffs is not None:
-        attrs["missing_cutoffs"] = list(cutoffs)
-    return xr.Dataset(
-        data_vars=ds,
-        coords={
-            "offsets": base_coords["offsets"],
-            "contigs": base_coords["contigs"],
-            "sample_set": sample_sets,
-        },
-        attrs=attrs,
-    )
+        attrs[config.ATTR_MASK_MISSING_CUTOFFS] = list(cutoffs)
+    return xr.Dataset(data_vars=ds, coords={"sample_set": sample_sets}, attrs=attrs)
 
 
-def _save_mask(dataset: xr.Dataset, output):
-    # FIXME: Optimize chunking
-    chunks = {"position": 1_000_000, "sample_set": -1}
-    if "missing_cutoff" in dataset.dims:
-        chunks["missing_cutoff"] = -1
-    dataset = dataset.chunk(chunks)
-    # FIXME: add option to force (mode="w")
-    dataset.to_zarr(output, mode="w-", consolidated=True)
+def _save_mask(dataset: xr.Dataset, genome: Genome, output):
+    """Write the masks as a pbzarr store (format 0.5) of their own.
+
+    The store has the reference of the data store, one array for each
+    layer (dims `(position, sample_set)`, and with several missing
+    cutoffs `(position, sample_set, missing_cutoff)` for the layers that
+    depend on it), and the thresholds in the attributes of its root. An
+    existing output is an error.
+    """
+    reference = dict(zip(map(str, genome.contigs), map(int, genome.lengths)))
+    pbzarr.create(output, reference=reference)
+    layers = {name: dataset[name] for name in LAYERS}
+    encoding = {
+        name: layout(*(dataset[name].sizes[d] for d in dataset[name].dims[1:]))
+        for name in LAYERS
+    }
+    write_arrays(output, layers, encoding=encoding)
+    group = zarr.open_group(output, mode="r+")
+    group.attrs.update(dataset.attrs)
+    zarr.consolidate_metadata(output)
 
 
 def generate_mask(
@@ -141,15 +153,5 @@ def generate_mask(
 
     # Write mask to output store
     with show_progress:
-        dataset = _build_mask_dataset(
-            results,
-            {
-                "contigs": xr.DataArray(list(ds.genome.contigs), dims="contig"),
-                "offsets": xr.DataArray(
-                    np.asarray(ds.genome.offsets), dims="contig_boundary"
-                ),
-            },
-            threshold_data,
-            cutoffs,
-        )
-    _save_mask(dataset, output)
+        dataset = _build_mask_dataset(results, threshold_data, cutoffs)
+        _save_mask(dataset, ds.genome, output)

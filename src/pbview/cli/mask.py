@@ -7,7 +7,6 @@ __date__ = "2026-09-23"
 from typing import Callable, TextIO  # noqa
 
 from pathlib import Path
-import xarray as xr
 
 import click
 from click.decorators import FC
@@ -144,7 +143,7 @@ def export(
     one with --missing-data-threshold.
 
     """
-    ds = xr.open_zarr(path, consolidated=True)
+    ds = _export.open_mask(path)
 
     _export.export_mask(
         ds,

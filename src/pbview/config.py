@@ -50,6 +50,10 @@ ATTR_PROVENANCE = "pbview:provenance"
 ATTR_COLUMN_DIM = "pbview:column_dim"
 ATTR_SOURCE_GROUPING_HASH = "pbview:source_grouping_hash"
 ATTR_MISSING_CUTOFF = "pbview:missing_cutoff"
+# Attributes of the root of a mask store
+ATTR_MASK_SCHEMA_VERSION = "pbview:schema_version"
+ATTR_MASK_THRESHOLDS = "pbview:thresholds"
+ATTR_MASK_MISSING_CUTOFFS = "pbview:missing_cutoffs"
 
 # Chunking
 

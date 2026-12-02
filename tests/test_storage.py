@@ -90,3 +90,22 @@ def test_lazy_arrays_are_written_in_whole_shards(tmp_path):
     stored = pbzarr.open(p)["x"].values
     assert stored.shape == (24, 3)
     assert (stored == 1).all()
+
+
+def test_lazy_arrays_are_written_in_whole_shards_in_every_dimension(tmp_path):
+    # chunks of one column and one cutoff, as when layers are stacked
+    p = tmp_path / "s.zarr"
+    _helpers.make_store(p)
+    cols = ["a", "b", "c"]
+    arrays = [
+        _array(1, "sample_set").assign_coords(sample_set=[c]).chunk({"position": 5})
+        for c in cols
+    ]
+    stacked = xr.concat(arrays, dim="sample_set")
+    cube = xr.concat([stacked, stacked], dim=xr.DataArray([3, 5], dims="cutoff"))
+    cube = cube.transpose("position", "sample_set", "cutoff")
+    write_arrays(p, {"x": cube}, encoding={"x": layout(3, 2)})
+    stored = pbzarr.open(p)["x"]
+    assert stored.dims == ("position", "sample_set", "cutoff")
+    assert stored.shape == (24, 3, 2)
+    assert (stored.values == 1).all()

@@ -86,7 +86,7 @@ def test_generate_mask(make_datastore_path, sample_sets, tmp_path):
     profile.write(thresholds)
     output = tmp_path / "mask.zarr"
     generate_mask(path, threshold=thresholds, output=output, progress=False)
-    mask = xr.open_zarr(output, consolidated=True)
+    mask = _export.open_mask(output)
     assert mask["sample_set"].values.tolist() == sets
     assert mask["accessible"].dims == ("position", "sample_set")
     assert mask.sizes["position"] == 24
@@ -102,13 +102,13 @@ def several_cutoff_mask(two_cutoff_store, threshold_file, tmp_path):
         progress=False,
         missing_cutoffs=[5, 3, 5],
     )
-    return xr.open_zarr(output, consolidated=True)
+    return _export.open_mask(output)
 
 
 def test_generate_mask_for_several_cutoffs(several_cutoff_mask):
     mask = several_cutoff_mask
     assert mask["missing_cutoff"].values.tolist() == [3, 5]
-    assert mask.attrs["missing_cutoffs"] == [3, 5]
+    assert mask.attrs[config.ATTR_MASK_MISSING_CUTOFFS] == [3, 5]
     for layer in ("accessible", "excluded_missing"):
         assert mask[layer].dims == ("position", "sample_set", "missing_cutoff")
     assert mask["excluded_coverage"].dims == ("position", "sample_set")
@@ -133,7 +133,7 @@ def test_generate_mask_without_cutoffs_keeps_the_threshold_file_cutoff(
     generate_mask(
         two_cutoff_store, threshold=threshold_file, output=output, progress=False
     )
-    mask = xr.open_zarr(output, consolidated=True)
+    mask = _export.open_mask(output)
     assert "missing_cutoff" not in mask.dims
     for name, expected in _helpers.expected_accessible(3).items():
         got = mask["accessible"].sel(sample_set=name)
@@ -165,8 +165,7 @@ def _expected_bed(mask, cutoff, sample_set="ALL"):
     buf = io.StringIO()
     _export._export_mask_bed(
         _helpers.expected_accessible(cutoff)[sample_set],
-        mask.coords["contigs"].values,
-        mask.coords["offsets"].values,
+        *_export._genome_of(mask),
         buf,
     )
     return buf.getvalue()
@@ -208,6 +207,53 @@ def test_export_cutoff_needs_a_several_cutoff_mask(
     generate_mask(
         two_cutoff_store, threshold=threshold_file, output=output, progress=False
     )
-    mask = xr.open_zarr(output, consolidated=True)
+    mask = _export.open_mask(output)
     with pytest.raises(click.BadParameter, match=r"threshold file's cutoff \[3\]"):
         _bed(mask, sampleset_name="ALL", missing_cutoff=3)
+
+
+def test_a_mask_is_a_pbzarr_store_with_the_reference_of_the_data(
+    two_cutoff_store, threshold_file, tmp_path
+):
+    output = tmp_path / "plain.zarr"
+    generate_mask(
+        two_cutoff_store, threshold=threshold_file, output=output, progress=False
+    )
+    mask = _export.open_mask(output)
+    assert mask["contig_id"].values.tolist() == ["chr1", "chr2", "chr10"]
+    assert mask["contig_length"].values.tolist() == [10, 8, 6]
+    layers = {"accessible", "excluded_coverage", "excluded_missing"}
+    assert set(mask.data_vars) >= layers
+    assert mask["accessible"].dtype == bool
+    assert mask.attrs[config.ATTR_MASK_SCHEMA_VERSION] == config.SCHEMA_VERSION
+    thresholds = mask.attrs[config.ATTR_MASK_THRESHOLDS]["sample_sets"]
+    assert thresholds["ALL"]["upper_coverage"] == 200
+
+
+def test_generate_mask_does_not_overwrite_a_store(
+    two_cutoff_store, threshold_file, tmp_path
+):
+    output = tmp_path / "plain.zarr"
+    generate_mask(
+        two_cutoff_store, threshold=threshold_file, output=output, progress=False
+    )
+    with pytest.raises(FileExistsError):
+        generate_mask(
+            two_cutoff_store, threshold=threshold_file, output=output, progress=False
+        )
+
+
+def test_a_mask_of_the_earlier_format_is_refused(tmp_path):
+    old = tmp_path / "old.zarr"
+    xr.Dataset(
+        {"accessible": (("position", "sample_set"), np.ones((4, 1), dtype=bool))},
+        coords={
+            "sample_set": ["ALL"],
+            "contigs": ("contig", ["chr1"]),
+            "offsets": ("contig_boundary", [0, 4]),
+        },
+    ).to_zarr(old, mode="w-", consolidated=True)
+    with pytest.raises(click.ClickException, match="generate it again"):
+        _export.open_mask(old)
+    with pytest.raises(click.ClickException, match="generate it again"):
+        _export.open_mask(tmp_path / "missing.zarr")
