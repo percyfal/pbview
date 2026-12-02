@@ -1,13 +1,38 @@
 import textwrap
 from contextlib import nullcontext
+from pathlib import Path
 from typing import TextIO
 
 import click
 import numpy as np
+import pbzarr
 import xarray as xr
 from dask.diagnostics import ProgressBar
 
+from pbview import config
 from pbview.logging import cli_logger as logger
+
+
+def open_mask(path: Path | str) -> xr.Dataset:
+    """Open a mask store written by `pbview mask generate`.
+
+    Masks are pbzarr stores (format 0.5). A mask of an earlier version, a
+    plain Zarr store with `contigs` and `offsets`, is refused with the
+    advice to generate it again.
+    """
+    try:
+        return pbzarr.open(path)
+    except (pbzarr.PbzError, FileNotFoundError) as e:
+        raise click.ClickException(
+            f"{path} is not a mask store of this version ({e}); masks are "
+            "pbzarr stores now, generate it again with `pbview mask generate`"
+        ) from e
+
+
+def _genome_of(ds: xr.Dataset) -> tuple[np.ndarray, np.ndarray]:
+    """Contig names and the offsets (start of each contig, and the total)."""
+    offsets = np.concatenate([[0], np.cumsum(ds["contig_length"].values)])
+    return ds["contig_id"].values, offsets
 
 
 def _export_mask_bed(data, contigs, offsets, output: TextIO):
@@ -59,11 +84,9 @@ def export_mask(
             )
         track = track.sel(missing_cutoff=missing_cutoff)
     elif missing_cutoff is not None:
+        thresholds = ds.attrs.get(config.ATTR_MASK_THRESHOLDS, {})
         stored = sorted(
-            {
-                t["missing_cutoff"]
-                for t in ds.attrs.get("thresholds", {}).get("sample_sets", {}).values()
-            }
+            {t["missing_cutoff"] for t in thresholds.get("sample_sets", {}).values()}
         )
         raise click.BadParameter(
             f"Track '{track_name}' has no missing-data threshold to choose: it "
@@ -84,12 +107,9 @@ def export_mask(
         missing_cutoff,
         output_format,
     )
+    contigs, offsets = _genome_of(ds)
     with ProgressBar() if progress else nullcontext():
         if output_format.upper() == "BED":
-            _export_mask_bed(
-                data, ds.coords["contigs"].values, ds.coords["offsets"].values, output
-            )
+            _export_mask_bed(data, contigs, offsets, output)
         elif output_format.upper() == "FASTA":
-            _export_mask_fasta(
-                data, ds.coords["contigs"].values, ds.coords["offsets"].values, output
-            )
+            _export_mask_fasta(data, contigs, offsets, output)

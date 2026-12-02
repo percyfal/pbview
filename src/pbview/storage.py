@@ -33,15 +33,22 @@ SHARD_POSITIONS = 16_777_216  # 256 inner chunks
 MAX_SHARD_COLUMNS = 16
 
 
-def layout(n_columns: int) -> dict[str, Any]:
-    """`encoding` for a new track of `n_columns` columns.
+def layout(n_columns: int, *more: int) -> dict[str, Any]:
+    """`encoding` for a new array of `n_columns` columns.
 
     One column in an inner chunk, as in an import; Blosc zstd level 5 with
     byte shuffle, as in an import; and shards that a write task can hold.
+    An array of more dimensions after the position (a mask for several
+    missing cutoffs) passes their sizes as `more`; a shard holds all of
+    them.
     """
     return {
-        "chunks": (INNER_CHUNK, 1),
-        "shards": (SHARD_POSITIONS, max(1, min(n_columns, MAX_SHARD_COLUMNS))),
+        "chunks": (INNER_CHUNK, 1, *(1 for _ in more)),
+        "shards": (
+            SHARD_POSITIONS,
+            max(1, min(n_columns, MAX_SHARD_COLUMNS)),
+            *(max(1, m) for m in more),
+        ),
         "compressors": [BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")],
     }
 
@@ -101,12 +108,13 @@ def write_arrays(
 
 
 def _align_to_shards(array: xr.DataArray, shards) -> xr.DataArray:
-    """Chunk a lazy array in whole shards along the positions.
+    """Chunk a lazy array in whole shards.
 
     A shard is written by one task, so Dask chunks must not split one. The
-    chunks of the computation are smaller than a shard; this merges them
-    just before the write (a summary track is small next to its source).
+    chunks of the computation are smaller than a shard (a mask stacked from
+    sample sets has chunks of one set); this merges them just before the
+    write. The arrays written here are small next to their source.
     """
     if shards is None or array.chunks is None:
         return array
-    return array.chunk({array.dims[0]: shards[0]})
+    return array.chunk(dict(zip(array.dims, shards)))

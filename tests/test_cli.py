@@ -11,11 +11,11 @@ import dask
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from click.testing import CliRunner
 
 import pbview.mask.export as _export
 from pbview.__main__ import cli
+from pbview.mask.export import open_mask
 from pbview.model.coordinates import Coordinates
 from pbview.model.datastore import DataStore
 from pbview.model.histogram import compute_threshold_defaults
@@ -328,7 +328,7 @@ def test_exported_thresholds_feed_mask_generate(invoke, preprocessed_store, tmp_
         "mask", "generate", preprocessed_store, thresholds, "-o", mask, "--no-progress"
     )
     assert result.exit_code == 0, result.output
-    sets = xr.open_zarr(mask, consolidated=True)["sample_set"].values.tolist()
+    sets = open_mask(mask)["sample_set"].values.tolist()
     assert sets == ["ALL", "pop1", "pop2", "pop3"]
 
 

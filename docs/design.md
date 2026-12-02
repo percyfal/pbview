@@ -184,30 +184,37 @@ store. `--missing-data-threshold` selects the missingness cutoff. It
 is repeatable on `preprocess missingness|all` (one
 `<track>_missing_cutoff=<N>` summary per value) and on `mask
 generate`, where masks for several cutoffs carry a `missing_cutoff`
-dimension that `mask export` selects on. `preprocess thresholds -o`
-writes the app's default thresholds as a threshold file for `mask
-generate`. `--max-positions` (also on `serve`; default
-`config.MAX_POSITIONS`, 0 = all) limits the positions the default
-thresholds and the coverage and missingness pages are estimated from:
-`Track.sum_hists` and `missingness_hists` (all sample sets in one
-pass, cached per selection) count every k-th selected position and the
-page histograms are scaled up to the selection, with a note on the
-page. Sampling saves the counting but not the reads, since every chunk
-is still read; reading once for all sets is what saves most. A sample
-selection that is not exactly one set sums the raw values: those sets
-are read in one pass, together with their missingness for every cutoff
-so that both pages share it, and sampled before the sum, but remain
-much slower than the summary path. Per-contig means are exact. `mask
-generate` is always exact. `pbview pca` (and the PCA page) is the
-PCA of `pbview.model.pca`: the samples are the features, each divided
-by its mean coverage over the windows. That scaling is diagonal, so
-one pass over the data is enough: per chunk that holds the start of a
-window it sums the window means and their outer products (a window
-that crosses a chunk border belongs to the chunk it starts in, so the
-result does not depend on the chunking), and the covariance, its
-eigendecomposition and the loadings are computed from the
-samples x samples sums. `Track.pca` caches the result per selection
-and window size.
+dimension that `mask export` selects on. A mask store is a pbzarr
+store (`mask/generate.py`, `_save_mask`): the reference of the data
+store in the root, one bool array for each layer (`accessible`,
+`excluded_coverage`, `excluded_missing`) of dims `(position,
+sample_set)` or `(position, sample_set, missing_cutoff)`, and
+`pbview:schema_version`, `pbview:thresholds` and, for several cutoffs,
+`pbview:missing_cutoffs` as root attributes. `mask export` opens a
+store with `open_mask`. `preprocess thresholds -o` writes the app's
+default thresholds as a threshold file for `mask generate`.
+`--max-positions` (also on `serve`; default `config.MAX_POSITIONS`, 0
+= all) limits the positions the default thresholds and the coverage
+and missingness pages are estimated from: `Track.sum_hists` and
+`missingness_hists` (all sample sets in one pass, cached per
+selection) count every k-th selected position and the page histograms
+are scaled up to the selection, with a note on the page. Sampling
+saves the counting but not the reads, since every chunk is still read;
+reading once for all sets is what saves most. A sample selection that
+is not exactly one set sums the raw values: those sets are read in one
+pass, together with their missingness for every cutoff so that both
+pages share it, and sampled before the sum, but remain much slower
+than the summary path. Per-contig means are exact. `mask generate` is
+always exact. `pbview pca` (and the PCA page) is the PCA of
+`pbview.model.pca`: the samples are the features, each divided by its
+mean coverage over the windows. That scaling is diagonal, so one pass
+over the data is enough: per chunk that holds the start of a window it
+sums the window means and their outer products (a window that crosses
+a chunk border belongs to the chunk it starts in, so the result does
+not depend on the chunking), and the covariance, its
+eigendecomposition and the loadings are computed from the samples x
+samples sums. `Track.pca` caches the result per selection and window
+size.
 
 `pbview serve` listens on `localhost` (Panel's own default is all
 interfaces, and the app has no login). `--address` changes it, with a

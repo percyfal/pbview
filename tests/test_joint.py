@@ -1,9 +1,9 @@
 import _helpers
 import numpy as np
 import pytest
-import xarray as xr
 
 from pbview import config
+from pbview.mask.export import open_mask
 from pbview.mask.generate import generate_mask
 from pbview.model import joint
 from pbview.model.coordinates import Coordinates
@@ -284,7 +284,7 @@ def test_combined_accessible_bp_equals_the_generated_mask(
     profile.write(thresholds)
     output = tmp_path / "mask.zarr"
     generate_mask(two_cutoff_store, threshold=thresholds, output=output, progress=False)
-    mask = xr.open_zarr(output, consolidated=True)["accessible"]
+    mask = open_mask(output)["accessible"]
     joints = track.joint_hist_many(_selections(track, genome), 3)
     for s in SETS:
         got = combined_indicators(

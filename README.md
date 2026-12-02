@@ -223,7 +223,12 @@ pbview mask generate datastore thresholds.yml -o datastore_mask
 ```
 
 Note that this will generate a separate output store consisting of
-boolean masks. By default each sample set uses the missing-data
+boolean masks. The store is a pbzarr store, like the data store: the
+reference is in its root, and the thresholds that it was generated
+with are in the attributes of the root (`pbview:thresholds`). A mask
+store from an earlier version (a plain Zarr store with `contigs` and
+`offsets`) is not read; generate it again. An existing output is
+never overwritten. By default each sample set uses the missing-data
 threshold recorded in the threshold file. Give
 `--missing-data-threshold` (several times for several thresholds) to
 generate masks for those thresholds instead; the layers that depend on
