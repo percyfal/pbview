@@ -18,8 +18,9 @@ from pbview.model.histogram import (
     sample_set_hists,
 )
 from pbview.model.indicators import coverage_indicators
+from pbview.model.joint import combined_indicators
 from pbview.model.report import report_from_defaults, report_path_for
-from pbview.model.thresholds import profile_from_defaults
+from pbview.model.thresholds import default_max_missing_samples, profile_from_defaults
 from pbview.model.track import Track
 from pbview.storage import layout, write_arrays
 
@@ -100,6 +101,45 @@ def preprocess(
                 )
 
 
+def _combined_table(
+    ds: DataStore,
+    track: Track,
+    defaults: dict,
+    rows: list[dict],
+    missing_cutoff: int,
+    max_positions: int,
+    show_progress,
+) -> pd.DataFrame:
+    """What the default coverage thresholds and the default missingness
+    threshold keep together, for every sample set (see `pbview.model.joint`)."""
+    coord = Coordinates()
+    sets = [r["sample_set"] for r in rows]
+    selections = {
+        s: coord.with_sample_sets([s]).resolve_for(track, ds.genome) for s in sets
+    }
+    with show_progress:
+        joints = track.joint_hist_many(selections, missing_cutoff, max_positions)
+    table = []
+    for s in sets:
+        n = len(selections[s].labels)
+        indicators = combined_indicators(
+            joints[s],
+            defaults[f"lower_coverage_{s}"],
+            defaults[f"upper_coverage_{s}"],
+            default_max_missing_samples(n),
+            active_size=ds.genome.size,
+            genome_size=ds.genome.size,
+        )
+        table.append(
+            {
+                "sample_set": s,
+                "max_missing_samples": default_max_missing_samples(n),
+                **indicators.as_row(),
+            }
+        )
+    return pd.DataFrame(table)
+
+
 def compute_thresholds(
     path: Path | str,
     track_name: str = "depth",
@@ -158,6 +198,11 @@ def compute_thresholds(
         df = pd.DataFrame(rows)
 
     print(df)
+    print(
+        _combined_table(
+            ds, track, defaults, rows, missing_cutoff, max_positions, show_progress
+        )
+    )
 
     if output is not None:
         profile = profile_from_defaults(track, defaults, ds.id, missing_cutoff)

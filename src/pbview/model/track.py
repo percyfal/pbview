@@ -36,6 +36,7 @@ from pbview.model.grouping import (
 )
 
 from .histogram import fold_hist
+from .joint import JointHist, counts_graph, joint_from_counts, key_of
 from .pca import PcaResult, pca_from_moments, window_moments, window_starts
 
 if TYPE_CHECKING:
@@ -509,6 +510,135 @@ class Track:
         )
         return dict(zip(sample_sets, hists))
 
+    def joint_hists(
+        self,
+        cutoff: int,
+        sample_sets: tuple[str, ...],
+        n_samples: tuple[int, ...],
+        max_positions: int = 0,
+        intervals: PositionIntervals | None = None,
+    ) -> dict[str, JointHist]:
+        """Joint histograms of coverage and missingness of sample sets.
+
+        For each sample set the number of positions for each pair of total
+        coverage and number of missing samples (at `cutoff`), from the sum
+        and missingness summaries (see `pbview.model.joint`). The sums are
+        clipped as in `sum_hists`. All sets are counted in one pass, and the
+        sampling is that of `sum_hists`. The result is cached like the
+        other histograms.
+        """
+        return self._joint_hists(
+            int(cutoff),
+            tuple(sample_sets),
+            tuple(n_samples),
+            int(max_positions),
+            self._intervals_key(intervals),
+        )
+
+    @lru_cache(maxsize=16)
+    def _joint_hists(
+        self,
+        cutoff: int,
+        sample_sets: tuple[str, ...],
+        n_samples: tuple[int, ...],
+        max_positions: int,
+        intervals: PositionIntervals | None,
+    ) -> dict[str, JointHist]:
+        if len(sample_sets) != len(n_samples):
+            raise ValueError("sample_sets and n_samples must have the same length")
+        sums = self._require_sum()
+        missing = self.require_missingness(cutoff)
+        n_positions = self.values.sizes["position"]
+        if intervals is not None:
+            n_positions = intervals.n_positions
+        stride = sample_stride(n_positions, max_positions)
+        caps = [
+            min(n * config.MAX_COVERAGE_PER_SAMPLE, config.MAX_COVERAGE_BIN)
+            for n in n_samples
+        ]
+        graphs = []
+        for s, n, cap in zip(sample_sets, n_samples, caps):
+            columns = []
+            for summary in (sums, missing):
+                column = summary.column(s)
+                if intervals is not None:
+                    column = _isel_intervals(column, intervals)
+                columns.append(column.data[::stride])
+            graphs.append(counts_graph(key_of(*columns, cap, n)))
+        with ProgressBar():
+            counted = dask.compute(*graphs)
+        return {
+            s: joint_from_counts(keys, counts, cap, n, n_positions)
+            for s, n, cap, (keys, counts) in zip(sample_sets, n_samples, caps, counted)
+        }
+
+    @lru_cache(maxsize=16)
+    def _raw_joint_hists(
+        self,
+        selections: tuple[tuple[str, ResolvedSelection], ...],
+        cutoff: int,
+        max_positions: int,
+    ) -> dict[str, JointHist]:
+        """`joint_hists` of selections that are not a sample set (raw values)."""
+        graphs, layout = [], []
+        for name, resolved in selections:
+            arr, _ = self._raw_array(self._hist_view, resolved, max_positions)
+            n = len(resolved.labels)
+            cap = min(n * config.MAX_COVERAGE_PER_SAMPLE, config.MAX_COVERAGE_BIN)
+            sums = arr.sum(self.column_dim).data
+            missing = (arr <= cutoff).astype(np.int32).sum(self.column_dim).data
+            graphs.append(counts_graph(key_of(sums, missing, cap, n)))
+            layout.append((name, n, cap, resolved.intervals.n_positions))
+        with ProgressBar():
+            counted = dask.compute(*graphs)
+        return {
+            name: joint_from_counts(keys, counts, cap, n, n_positions)
+            for (name, n, cap, n_positions), (keys, counts) in zip(layout, counted)
+        }
+
+    def joint_hist_many(
+        self,
+        selections: Mapping[str, ResolvedSelection],
+        missing_cutoff: int,
+        max_positions: int = 0,
+    ) -> dict[str, JointHist]:
+        """`joint_hists` of several named selections.
+
+        A selection that is exactly one sample set uses the summaries (all
+        such sets in one pass); the others are counted together from the
+        raw values. Which thresholds are applied is not asked for here:
+        `combined_indicators` slices the result for any thresholds, so the
+        thresholds can change without reading the data again.
+        """
+        summarised = (
+            self.summaries.sum is not None
+            and missing_cutoff in self.summaries.missingness
+        )
+        result, raw = {}, []
+        by_intervals: dict = {}
+        for name, resolved in selections.items():
+            group = self._matching_group_of(resolved.labels, "sample_set")
+            if group is not None and summarised:
+                by_intervals.setdefault(resolved.intervals, []).append((name, group))
+            else:
+                raw.append((name, resolved))
+        totals = self.group_counts("sample_set", ()) if by_intervals else {}
+        for intervals, named in by_intervals.items():
+            sets = tuple(dict.fromkeys(group for _, group in named))
+            hists = self.joint_hists(
+                missing_cutoff,
+                sets,
+                tuple(totals[g][1] for g in sets),
+                max_positions,
+                intervals,
+            )
+            result.update({name: hists[group] for name, group in named})
+        if raw:
+            result.update(
+                self._raw_joint_hists(tuple(raw), int(missing_cutoff), max_positions)
+            )
+        return {name: result[name] for name in selections}
+
     def contig_mean_coverage(self, sample_set: str) -> np.ndarray:
         """Mean summed coverage per contig for a sample set."""
         return self._contig_means()[sample_set]
@@ -915,15 +1045,6 @@ class Track:
         return self._missingness_hist_cached(
             tuple(bins.tolist()), resolved, missing_cutoff, max_positions
         )
-
-    # FIXME: would it be possible to cheaply calculate the *combined*
-    # effect of coverage and missing data filters? This would require
-    # applying selected thresholds to *all* positions jointly and
-    # returning the .dims["position"] attribute. Modifying the
-    # thresholds for the individual histograms is cheap; the joint
-    # operation is not. Would need reactive "UPDATE" button.
-    def size(self):
-        pass
 
 
 def find_summaries(tracks: Iterable[Track]) -> dict[str, Summaries]:

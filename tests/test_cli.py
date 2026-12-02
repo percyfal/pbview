@@ -188,6 +188,15 @@ def preprocessed_store(make_datastore_path, sample_sets):
     )
 
 
+def test_preprocess_thresholds_prints_the_combined_accessibility(
+    invoke, preprocessed_store
+):
+    result = invoke("preprocess", "thresholds", preprocessed_store, "--no-progress")
+    assert result.exit_code == 0, result.output
+    assert "upper_reaches_cap" in result.output
+    assert "max_missing_samples" in result.output
+
+
 def test_preprocess_thresholds_writes_a_file(invoke, preprocessed_store, tmp_path):
     output = tmp_path / "thresholds.yml"
     result = invoke(

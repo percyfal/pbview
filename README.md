@@ -62,7 +62,7 @@ can utilize this information to generate summary tracks with summaries
 across the groupings, where values have dimension `(position, group)`.
 
 Every track also has an implicit *identity* grouping with the single
-set `ALL`, which is computed and never stored. Stored groupings, such
+lset `ALL`, which is computed and never stored. Stored groupings, such
 as the one created from `--sampleset-info`, always include an `ALL` set
 that contains every column, so a summary track always has an `ALL`
 column.
@@ -93,9 +93,6 @@ example.pbz/
 └── depth_missing_cutoff=3         # (ΣL, n_sets), (position, sample_set)
 ```
 
-Stores of the previous format (0.4, one group for each track) are not
-read; import the data again.
-
 ## Workflow example: accessibility masks
 
 We provide a working example of converting
@@ -113,19 +110,19 @@ of the pbview repository.
 ### 1. Data import to datastore
 
 Data import delegates to the pbzarr import engine, which currently
-supports `d4` files (direct import from `bam`|`cram` files is under
-development).
+supports `d4` files (direct import from `bam`|`cram` files is also
+possible).
 
 ```bash
 pbview import --track-name depth datastore tests/data/s[1-7].per-base.d4
 ```
 
-A sample is stored apart from the others: an inner chunk holds 65,536
-positions of one sample (`--chunk`), and a shard, which is a file,
-holds 1,024 inner chunks of 16 samples (`--shard`, `--shard-columns`).
-The viewer reads a track in blocks of one sample and 2,097,152
-positions (`PBVIEW_READ_POSITIONS`), so a selection of a few samples
-reads only their chunks.
+A sample is stored as a separate entity in chunks: an inner chunk
+holds 65,536 positions of one sample (`--chunk`), and a shard, which
+is a file, holds 1,024 inner chunks of 16 samples (`--shard`,
+`--shard-columns`). The viewer reads a track in blocks of one sample
+and 2,097,152 positions (`PBVIEW_READ_POSITIONS`), so a selection of a
+few samples reads only the corresponding chunks.
 
 ### 2. Data preprocessing
 
@@ -177,21 +174,34 @@ selected contigs and samples, and for each sample set its size, the
 thresholds, the statistics behind them and the cutoffs they suggest.
 Only the thresholds file is read by the other commands.
 
-(WIP) Alternatively, but not recommended, accessibility thresholds can
-be obtained directly with the CLI. This prints the suggested thresholds
-and, with `-o`, writes them to a threshold file:
+The Coverage and Missingness tables summarize the results for each
+threshold, including the number of accessible bases. In addition, the
+Summary page has a table with the number of accessible bases that is a
+combination of the coverage and missingness thresholds. The table is
+initially empty but can be computed by ticking the box `Calculate
+combined accessibility`; it is subsequently updated when the selection
+or the missing cutoff changes. The combined summary is also written to
+the report, and `pbview preprocess thresholds` prints it to the
+console. If the upper coverage threshold is at or above the coverage
+where sums are clipped (`PBVIEW_MAX_COVERAGE_PER_SAMPLE` per sample,
+at most `PBVIEW_MAX_COVERAGE_BIN`), `upper_reaches_cap` is set and the
+count includes positions above the threshold.
+
+Alternatively, but not recommended, accessibility thresholds can be
+obtained directly with the CLI. This will use thresholds estimated
+from data and, with option `-o`, writes them to a threshold file:
 
 ```bash
 pbview preprocess thresholds datastore -o thresholds.yml
 ```
 
-The file holds the values the app starts with: coverage thresholds from
-the coverage distribution of each sample set, and `max_missing_samples`
-set to half of the samples in the set. The command also writes the
-report, `thresholds.report.yml`, next to it. The command checks that the
-missingness summary for the chosen `--missing-data-threshold` (default
-3) exists and stops with an error otherwise. Existing files are only
-overwritten with `--force`.
+The file holds the values the app starts with: coverage thresholds
+from the coverage distribution of each sample set, and
+`max_missing_samples` set to half of the samples in the set. The
+command will also output a report, `thresholds.report.yml`. The
+command checks that the missingness summary for the chosen
+`--missing-data-threshold` (default 3) exists and stops with an error
+otherwise. Existing files are only overwritten with `--force`.
 
 The coverage statistics behind the defaults (mean, median, standard
 deviation and a high quantile) are computed over the whole genome. For

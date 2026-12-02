@@ -22,6 +22,7 @@ from pbview.model.report import report_from_state
 from pbview.model.selection import SelectionStateBase
 from pbview.model.thresholds import profile_from_state
 from pbview.model.track import Track
+from pbview.view.track import TrackCombinedPage
 
 pn.extension("tabulator")
 
@@ -42,6 +43,11 @@ class SummaryPage(pn.viewable.Viewer):
         self._coverage_page = coverage_page
         self._cov_table = coverage_page.table
         self._mis_table = missingness_page.table
+        self._combined = TrackCombinedPage(
+            state=self.state,
+            track=self.track,
+            max_positions=coverage_page.max_positions,
+        )
 
         self.state.param.watch(lambda *_: self._refresh(), "coord")
         self.state.param.watch(lambda *_: self._refresh(), "contigs")
@@ -189,4 +195,6 @@ class SummaryPage(pn.viewable.Viewer):
             self._cov_table,
             "## Missingness",
             self._mis_table,
+            "## Combined accessibility",
+            self._combined,
         )

@@ -45,10 +45,16 @@
 - [ ] the threshold report is not read by any command, and
       `mask generate` stores only the thresholds in the mask's attrs;
       an option to attach the report as provenance would close the loop
-- [ ] the report gives what the coverage thresholds keep and what the
-      missingness threshold keeps separately, as the tables do, not the
-      combined accessible genome (needs the joint filter; see the
-      FIXME in `view/track.py`)
+- [x] the report provided separate accessibility counts for coverage
+      and missingness thresholds, not the combined accessible genome.
+      Done: a joint histogram of coverage and missing samples
+      (`pbview.model.joint`) gives a combined accessibility for any
+      thresholds; the report has a `combined` block, the Summary page
+      a table (counted on request), and `pbview preprocess thresholds`
+      prints it
+- [ ] the combined accessibility is a pass of its own over the raw values
+      for a selection that is not a sample set (it is not part of the
+      coverage and missingness pass of those pages)
 
 - [ ] PCA: contigs shorter than the window size, and the positions of a
       contig that do not fill a window, are not used; a sample in

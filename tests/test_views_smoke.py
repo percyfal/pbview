@@ -7,6 +7,7 @@ import pytest
 from pbview import config
 from pbview.model.coordinates import Coordinates
 from pbview.model.histogram import compute_threshold_defaults
+from pbview.model.report import report_from_state
 from pbview.model.thresholds import profile_from_defaults, profile_from_state
 from pbview.view.coordinates import (
     active_genome_size,
@@ -420,6 +421,8 @@ def test_the_report_reuses_the_histograms_of_the_pages(full_ds, monkeypatch):
     dsv = DataStoreView(full_ds, max_positions=0)
     for name in ("Coverage", "Missingness"):  # the pages have shown their tables
         dsv.pages[name].table._df_rx()
+    _combined(dsv).calculate = True  # and the combined accessibility
+    _combined(dsv).table._df_rx()
     calls = []
     real = dask.compute
     monkeypatch.setattr(
@@ -427,3 +430,64 @@ def test_the_report_reuses_the_histograms_of_the_pages(full_ds, monkeypatch):
     )
     dsv.pages["Summary"]._report_callback()
     assert calls == []  # everything was cached by the pages
+
+
+def _combined(dsv):
+    return dsv.pages["Summary"]._combined
+
+
+def test_combined_accessibility_waits_to_be_asked_for(dsv, monkeypatch):
+    page = _combined(dsv)
+    track = page.track
+    calls = []
+    real = type(track).joint_hist_many
+    monkeypatch.setattr(
+        type(track),
+        "joint_hist_many",
+        lambda *a, **k: calls.append(1) or real(*a, **k),
+    )
+    assert page.table._df_rx().empty
+    assert calls == []
+    page.calculate = True
+    assert page.table._df_rx()["sample_set"].tolist() == SETS
+    assert calls == [1]
+
+
+def test_combined_accessibility_follows_the_thresholds_without_reading(dsv):
+    page = _combined(dsv)
+    page.calculate = True
+    before = page.table._df_rx().set_index("sample_set")
+    dsv.state.max_missing_samples_ALL = 0  # every site with a missing sample goes
+    dsv.state.lower_coverage_ALL = 10
+    reads = []
+    real = dask.compute
+    dask.compute = lambda *a, **k: reads.append(1) or real(*a, **k)
+    try:
+        after = page.table._df_rx().set_index("sample_set")
+    finally:
+        dask.compute = real
+    assert reads == []
+    assert after.loc["ALL", "accessible_bp"] <= before.loc["ALL", "accessible_bp"]
+    assert after.loc["ALL", "max_missing_samples"] == 0
+    assert after.loc["pop1", "accessible_bp"] == before.loc["pop1", "accessible_bp"]
+
+
+def test_combined_accessibility_is_what_the_report_says(dsv):
+    page = _combined(dsv)
+    page.calculate = True
+    table = page.table._df_rx().set_index("sample_set")
+    profile = profile_from_state(dsv.state, datastore_id=dsv.state.datastore.id)
+    report = report_from_state(
+        dsv.state, profile, dsv.pages["Coverage"].maxbins_default
+    )
+    for name, row in table.iterrows():
+        assert report.sample_sets[name].combined.accessible_bp == row["accessible_bp"]
+
+
+def test_combined_accessibility_is_counted_again_for_another_cutoff(dsv):
+    page = _combined(dsv)
+    page.calculate = True
+    page._hist_rx["ALL"].rx.value
+    first = page._all_rx.rx.value
+    dsv.state.missing_cutoff = 5
+    assert page._all_rx.rx.value is not first

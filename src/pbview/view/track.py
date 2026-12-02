@@ -22,6 +22,7 @@ from panel.viewable import Viewer
 
 from pbview import config
 from pbview.model.indicators import coverage_indicators, missingness_indicators
+from pbview.model.joint import combined_indicators
 from pbview.model.selection import SelectionStateBase
 from pbview.model.track import Track, sample_stride
 from pbview.view.coordinates import active_genome_size
@@ -194,6 +195,144 @@ class TrackIndicatorMissingnessTable(TrackIndicatorTableBase):
             )
             rows.append({"sample_set": s, **indicators.as_row()})
         return self._mark_estimates(pd.DataFrame(rows), coord)
+
+
+class TrackIndicatorCombinedTable(TrackIndicatorTableBase):
+    """What the thresholds of the Coverage and Missingness pages keep together.
+
+    `hist_rxs` hold the joint histogram of each sample set (None until it is
+    counted). Moving a threshold only slices them.
+    """
+
+    right = {"text_align": "right"}
+    formatters = {
+        "frac_active_genome": NumberFormatter(format="0.0%", **right),
+        "frac_full_genome": NumberFormatter(format="0.0%", **right),
+    }
+    columns = (
+        "sample_set",
+        "lower",
+        "upper",
+        "max_missing_samples",
+        "accessible_bp",
+        "frac_active_genome",
+        "frac_full_genome",
+        "upper_reaches_cap",
+    )
+
+    @property
+    def _extra_deps(self, **params):
+        retval = []
+        for s in self.hist_rxs:
+            retval.append(self.state.param[f"lower_coverage_{s}"])
+            retval.append(self.state.param[f"upper_coverage_{s}"])
+            retval.append(self.state.param[f"max_missing_samples_{s}"])
+        return retval
+
+    def _build_df(self, *args):
+        n = len(self.hist_rxs)
+        joints = args[:n]
+        coord = args[n]
+        thresh = args[n + 1 :]
+        if any(j is None for j in joints):  # not counted yet
+            return pd.DataFrame(columns=list(self.columns))
+        genome = self.state.datastore.genome
+        rows = []
+        for i, s in enumerate(self.hist_rxs):
+            lower, upper, max_missing = thresh[3 * i : 3 * i + 3]
+            indicators = combined_indicators(
+                joints[i],
+                lower,
+                upper,
+                max_missing,
+                active_size=active_genome_size(coord, genome),
+                genome_size=genome.size,
+            )
+            rows.append(
+                {
+                    "sample_set": s,
+                    "lower": lower,
+                    "upper": upper,
+                    "max_missing_samples": max_missing,
+                    **indicators.as_row(),
+                }
+            )
+        return self._mark_estimates(pd.DataFrame(rows), coord)
+
+
+class TrackCombinedPage(Viewer):
+    """Positions that the coverage and missingness thresholds keep together.
+
+    This needs a pass over the data, longer than the histograms of the other
+    pages (it counts the pairs of coverage and missing samples, see
+    `pbview.model.joint`), so it waits until `calculate` is set. It is then
+    counted again only when the selection or the missing cutoff changes;
+    moving a threshold recomputes nothing.
+    """
+
+    track = param.ClassSelector(class_=Track, is_instance=True)
+    state = param.ClassSelector(class_=SelectionStateBase, is_instance=True)
+    calculate = param.Boolean(
+        default=False,
+        doc="Count the positions that the thresholds keep together",
+    )
+    max_positions = param.Integer(
+        default=0, bounds=(0, None), doc="Most positions to count; 0 counts all"
+    )
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._names = self.track.groups("sample_set", self.state.coord.column)
+        self._all_rx = pn.rx(self._compute_all)(
+            self.param.calculate,
+            self.state.param.coord,
+            self.state.param.missing_cutoff,
+        )
+        self._hist_rx = {
+            s: pn.rx(lambda joints, s=s: None if joints is None else joints[s])(
+                self._all_rx
+            )
+            for s in self._names
+        }
+        self._table = TrackIndicatorCombinedTable(
+            state=self.state,
+            hist_rxs=self._hist_rx,
+            max_positions=self.max_positions,
+        )
+
+    def _compute_all(self, calculate, coord, missing_cutoff):
+        """{sample set: JointHist} for every sample set, in one pass; None
+        until `calculate` is set."""
+        if not calculate:
+            return None
+        genome = self.state.datastore.genome
+        return self.track.joint_hist_many(
+            {
+                s: coord.with_sample_sets([s]).resolve_for(self.track, genome)
+                for s in self._names
+            },
+            missing_cutoff=missing_cutoff,
+            max_positions=self.max_positions,
+        )
+
+    def _hint(self, calculate):
+        if calculate:
+            return pn.pane.Markdown("")
+        return pn.pane.Markdown(
+            "*Not counted yet: it takes one more pass over the data. "
+            "Tick the box to count it; it is then updated when the "
+            "selection or the missing cutoff changes.*"
+        )
+
+    def __panel__(self):
+        box = pn.widgets.Checkbox.from_param(
+            self.param.calculate, name="Calculate combined accessibility"
+        )
+        return pn.Column(box, pn.bind(self._hint, self.param.calculate), self._table)
+
+    @property
+    def table(self):
+        return self._table
 
 
 class TrackView(Viewer, param.ParameterizedABC):
