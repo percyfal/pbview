@@ -6,6 +6,9 @@
 *.bed
 *.bedGraph
 *.d4
+# indexes of data files (samtools faidx, bgzip), made again when needed
+*.fai
+*.gzi
 /store/
 /.projectile
 /.gitattributes
