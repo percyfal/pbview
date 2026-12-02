@@ -153,13 +153,6 @@ def test_missingness_hist(cutoff, expected, track, coord, genome):
     assert data[-1] == expected
 
 
-def test_optimal_chunking(track):
-    cs = track._optimal_chunks("sample")
-    assert cs["sample"] == -1
-    cs = track._optimal_chunks("position")
-    assert cs["position"] == -1
-
-
 def test_contig_mean_sum_coverage(track):
     np.testing.assert_allclose(
         track.contig_mean_coverage("ALL"),

@@ -103,6 +103,11 @@ class DataStore:
             raise ValueError(f"{self._path} has no track of dims (position, <column>)")
         self._active_track = _default_track(self.store, names)
 
+        # Raw tracks are read in blocks of one column, so that a selection of
+        # a few samples reads only their chunks. The summary tracks have few
+        # columns, and are read with the default blocks (all columns).
+        lazy = pbzarr.open(self._path, chunks=None)
+
         # Summary tracks are recognised by their attrs, never by name
         summary_tracks = {
             n: Track.from_dataset(n, self.store)
@@ -114,7 +119,10 @@ class DataStore:
             n: summary_tracks[n]
             if n in summary_tracks
             else Track.from_dataset(
-                n, self.store, summaries=summaries.get(n, Summaries())
+                n,
+                lazy,
+                read_positions=config.READ_POSITIONS,
+                summaries=summaries.get(n, Summaries()),
             )
             for n in names
         }

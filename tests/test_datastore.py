@@ -178,3 +178,22 @@ def test_summaries_not_found_by_name_alone(tmp_path, sample_sets):
     assert s.sum is None
     assert not s.missingness
     assert ds.missing_cutoffs == []
+
+
+def test_raw_tracks_are_read_one_column_at_a_time(make_datastore):
+    ds = make_datastore(with_sum=True, sample_sets=None)
+    values = ds.tracks["depth"].data["values"].data
+    assert values.chunksize[1] == 1
+    assert values.numblocks[1] == ds.n_samples
+    summary = ds.tracks["depth_sum"].data["values"].data
+    assert summary.numblocks[1] == 1  # a few columns, read together
+
+
+def test_a_selection_of_one_sample_touches_only_its_blocks(make_datastore):
+    ds = make_datastore()
+    track = ds.tracks["depth"]
+    one = track.data.sel(sample=["s3"])["values"].data
+    assert one.numblocks[1] == 1
+    np.testing.assert_array_equal(
+        one.compute()[:, 0], track.data["values"].sel(sample="s3").values
+    )
