@@ -136,6 +136,20 @@ arguments, and the whole genome is one key whichever way it is asked for
 (no intervals, or intervals that cover every position), so the defaults,
 the pages and the threshold report share one pass over the data.
 
+The positions that both the coverage and the missingness thresholds
+keep (`pbview mask generate` marks them accessible) come from a joint
+histogram, `Track.joint_hists` / `joint_hist_many`
+(`pbview.model.joint`): the number of positions for every pair of
+coverage and number of missing samples, kept sparse. One pass over the
+summaries (or the raw values for a selection that is not a sample set)
+generates the joint histogram for all sample sets at once, and
+`combined_indicators` sums a rectangle of the histogram for any
+thresholds without reading the data, so the thresholds can move
+freely. The pass is counted again for another selection or missing
+cutoff. Coverage is clipped at the cap of `sum_hists`; an upper
+threshold at or above it sets `upper_reaches_cap`. The result equals
+the mask counts (tested against `generate_mask`).
+
 ## State and views
 
 - `DataStore` owns the tracks and the store-level universe (samples,
@@ -254,6 +268,11 @@ sample_sets:
       accessible_bp: …
       frac_active_genome: …
       frac_full_genome: …
+    combined:               # both criteria together, as `mask generate`
+      accessible_bp: …
+      frac_active_genome: …
+      frac_full_genome: …
+      upper_reaches_cap: false
 ```
 
 - The numbers are those of the Coverage and Missingness tables, for the
@@ -262,14 +281,15 @@ sample_sets:
   report written after the pages have shown their tables needs no new
   pass. With `--max-positions` sampling the histograms are estimates;
   `estimated` says so and gives the stride.
-- `accessible_bp` and the fractions are per criterion, as in the tables:
-  what the coverage thresholds keep, and what the missingness threshold
-  keeps, not their combination.
+- `accessible_bp` and the fractions of `coverage` and `missingness` are
+  per criterion, as in the tables. `combined` is their combination,
+  from `Track.joint_hist_many`; it needs one more pass unless the
+  Summary page has counted it.
 - `genome.contigs` is a list of names only when the length filter does
   not give the selection (contigs picked in the plot); otherwise the
   filter and the counts are the record.
 - A sample set without selected samples has `sample_size: 0` and no
-  `coverage` or `missingness` (`null`).
+  `coverage`, `missingness` or `combined` (`null`).
 - Floats are rounded (3 decimals; fractions 6), so the file is readable.
 
 ## Testing

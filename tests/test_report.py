@@ -139,6 +139,36 @@ def test_the_missingness_block_equals_numpy(default_report):
         assert m.frac_full_genome == pytest.approx(kept / 24, abs=1e-6)
 
 
+def test_the_combined_block_equals_numpy(default_report):
+    thresholds = default_report.sample_sets
+    for name, columns in (("ALL", slice(None)), ("pop1", [0, 1, 2]), ("pop3", [5, 6])):
+        t = thresholds[name].thresholds
+        values = RAW[:, columns]
+        sums = values.sum(axis=1)
+        missing = (values <= t["missing_cutoff"]).sum(axis=1)
+        kept = int(
+            (
+                (sums >= t["lower_coverage"])
+                & (sums <= t["upper_coverage"])
+                & (missing <= t["max_missing_samples"])
+            ).sum()
+        )
+        c = thresholds[name].combined
+        assert c.accessible_bp == kept
+        assert c.frac_full_genome == pytest.approx(kept / 24, abs=1e-6)
+        # together they keep no more than either criterion alone
+        assert kept <= thresholds[name].coverage.accessible_bp
+        assert kept <= thresholds[name].missingness.accessible_bp
+
+
+def test_a_report_without_the_combined_block_can_be_read(default_report):
+    data = yaml.safe_load(default_report.to_yaml())
+    for s in data["sample_sets"].values():
+        del s["combined"]
+    old = ThresholdReport.from_yaml(yaml.safe_dump(data, sort_keys=False))
+    assert all(s.combined is None for s in old.sample_sets.values())
+
+
 @pytest.mark.parametrize(
     ("thresholds", "report"),
     [
@@ -163,9 +193,10 @@ def test_the_defaults_report_reuses_the_coverage_pass_of_the_defaults(
         dask, "compute", lambda *a, **k: calls.append(len(a)) or real(*a, **k)
     )
     report_from_defaults(track, full_ds.genome, profile, defaults, track_name="depth")
-    # the missingness of the four sample sets, in one pass; the coverage of
-    # the whole genome was cached by compute_threshold_defaults
-    assert calls == [4]
+    # the missingness and the combined accessibility of the four sample sets,
+    # one pass each; the coverage of the whole genome was cached by
+    # compute_threshold_defaults
+    assert calls == [4, 4]
 
 
 # ---- the selection of the app
@@ -215,7 +246,9 @@ def test_a_set_without_selected_samples_has_no_statistics(dsv):
     assert r.sample_sets["pop1"].coverage is not None
     for name in ("pop2", "pop3"):
         s = r.sample_sets[name]
-        assert (s.sample_size, s.coverage, s.missingness) == (0, None, None)
+        assert (s.sample_size, s.coverage, s.missingness, s.combined) == (
+            0, None, None, None,
+        )  # fmt: skip
         assert "lower_coverage_by_sample" not in s.thresholds
     assert ThresholdReport.from_yaml(r.to_yaml()) == r
 
@@ -287,6 +320,11 @@ def test_the_yaml_has_the_documented_layout(default_report):
     ]  # fmt: skip
     assert list(data["sample_sets"]["ALL"]) == [
         "sample_size", "sample_size_total", "thresholds", "coverage", "missingness",
+        "combined",
+    ]  # fmt: skip
+    assert list(data["sample_sets"]["ALL"]["combined"]) == [
+        "accessible_bp", "frac_active_genome", "frac_full_genome",
+        "upper_reaches_cap",
     ]  # fmt: skip
     assert list(data["sample_sets"]["ALL"]["coverage"]) == [
         "mean", "median", "std", "suggested", "accessible_bp",

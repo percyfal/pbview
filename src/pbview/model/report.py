@@ -1,14 +1,16 @@
 """Threshold report: the state behind a threshold file.
 
-A threshold file holds what `pbview mask generate` needs, the thresholds,
-and nothing else, so it is easy to edit by hand. The report is a snapshot,
-written next to it, of the state that the thresholds were chosen in: the
-genome and the selection of contigs and samples, and for each sample set its
-size, the thresholds, the statistics of the histograms behind them, the
-cutoffs that follow from the statistics and how much of the genome the
-thresholds keep. These are the numbers on the Coverage and Missingness
-pages (`pbview.model.indicators`). The report is not read back by any
-command and is not meant to be edited.
+A threshold file holds what `pbview mask generate` needs, the
+thresholds, and nothing else, so it is easy to edit by hand. The
+report is a snapshot, written next to it, of the state that the
+thresholds were chosen in: the genome and the selection of contigs and
+samples, and for each sample set its size, the thresholds, the
+statistics of the histograms behind them, the cutoffs that follow from
+the statistics and how much of the genome the thresholds keep, alone
+and together. These are the numbers on the Coverage, Missingness and
+Summary pages (`pbview.model.indicators`, `pbview.model.joint`). The
+report is not read back by any command and is not meant to be edited.
+
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from pbview.config import REPORT_SCHEMA_VERSION
 
 from .coordinates import Coordinates, active_genome_size
 from .indicators import coverage_indicators, missingness_indicators
+from .joint import combined_indicators
 from .track import sample_stride
 
 if TYPE_CHECKING:
@@ -138,6 +141,22 @@ class MissingnessSummary:
 
 
 @dataclass(frozen=True)
+class CombinedSummary:
+    """What the coverage and missingness thresholds keep together: the
+    positions that `pbview mask generate` marks accessible.
+
+    `upper_reaches_cap` is true when the upper coverage threshold is at or
+    above the coverage at which sums are clipped, which makes the count an
+    overestimate (see `pbview.model.joint.CombinedIndicators`).
+    """
+
+    accessible_bp: int
+    frac_active_genome: float
+    frac_full_genome: float
+    upper_reaches_cap: bool
+
+
+@dataclass(frozen=True)
 class SampleSetReport:
     """One sample set.
 
@@ -146,7 +165,9 @@ class SampleSetReport:
         sample_size_total: number of samples in the set
         thresholds: the thresholds of the threshold file and the same
             relative to the number of selected samples
-        coverage, missingness: None when no sample of the set is selected
+        coverage, missingness, combined: None when no sample of the set is
+            selected. `combined` is also None in a report written before it
+            existed.
     """
 
     sample_size: int
@@ -154,6 +175,7 @@ class SampleSetReport:
     thresholds: dict[str, float]
     coverage: CoverageSummary | None
     missingness: MissingnessSummary | None
+    combined: CombinedSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -187,7 +209,7 @@ class ThresholdReport:
             )
         sets = {}
         for name, s in data["sample_sets"].items():
-            cov, mis = s["coverage"], s["missingness"]
+            cov, mis, comb = s["coverage"], s["missingness"], s.get("combined")
             sets[name] = SampleSetReport(
                 sample_size=s["sample_size"],
                 sample_size_total=s["sample_size_total"],
@@ -198,6 +220,7 @@ class ThresholdReport:
                     **{**cov, "suggested": SuggestedCutoffs(**cov["suggested"])}
                 ),
                 missingness=None if mis is None else MissingnessSummary(**mis),
+                combined=None if comb is None else CombinedSummary(**comb),
             )
         estimated = data["estimated"]
         return cls(
@@ -264,7 +287,9 @@ def build_report(
     `Track.missingness_hist_many` for the selection `coord`, with the bins
     that the Coverage and Missingness pages use, so they are the pages'
     cached histograms when the pages have shown them; nothing here depends on
-    the app.
+    the app. The combined accessibility comes from `Track.joint_hist_many`,
+    which needs one more pass over the data unless the Summary page has
+    counted it.
 
     Args:
         track: the track the thresholds are for
@@ -288,7 +313,7 @@ def build_report(
     coverage = track.coverage_hist_many(
         selections, {s: np.arange(maxbins[s] + 1) for s in sets}, max_positions
     )
-    missingness = {}
+    missingness, combined = {}, {}
     for cutoff in sorted({t.missing_cutoff for t in profile.sample_sets.values()}):
         chosen = {
             s: selections[s]
@@ -296,13 +321,14 @@ def build_report(
             if profile.sample_sets[s].missing_cutoff == cutoff
         }
         missingness.update(track.missingness_hist_many(chosen, cutoff, max_positions))
+        combined.update(track.joint_hist_many(chosen, cutoff, max_positions))
 
     active, full = active_genome_size(coord, genome), int(genome.size)
     reports = {}
     for s in sets:
         t, n = profile.sample_sets[s], sizes[s]
         thresholds = dict(asdict(t))
-        cov = mis = None
+        cov = mis = comb = None
         if n > 0:
             thresholds["lower_coverage_by_sample"] = _num(t.lower_coverage / n)
             thresholds["upper_coverage_by_sample"] = _num(t.upper_coverage / n)
@@ -349,12 +375,27 @@ def build_report(
                 frac_active_genome=_num(m.frac_active_genome, 6),
                 frac_full_genome=_num(m.frac_full_genome, 6),
             )
+            c = combined_indicators(
+                combined[s],
+                t.lower_coverage,
+                t.upper_coverage,
+                t.max_missing_samples,
+                active_size=active,
+                genome_size=full,
+            )
+            comb = CombinedSummary(
+                accessible_bp=int(c.accessible_bp),
+                frac_active_genome=_num(c.frac_active_genome, 6),
+                frac_full_genome=_num(c.frac_full_genome, 6),
+                upper_reaches_cap=c.upper_reaches_cap,
+            )
         reports[s] = SampleSetReport(
             sample_size=n,
             sample_size_total=int(totals[s]),
             thresholds=thresholds,
             coverage=cov,
             missingness=mis,
+            combined=comb,
         )
     stride = sample_stride(active, max_positions)
     return ThresholdReport(
