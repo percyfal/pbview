@@ -32,7 +32,7 @@
       exercised since the selection refactor; hidden for the time
       being
 - [x] INVALID: no user base. stores preprocessed before the summary
-      attrs (`perbase:source_track`, `perbase:missing_cutoff`) need
+      attrs (`pbview:source_track`, `pbview:missing_cutoff`) need
       `pbview preprocess` again; document, or add a clear error
 
 ## Other

@@ -13,19 +13,27 @@ map.
 
 ## Data
 
-A store holds *tracks*. Each track is a pbzarr group with
+A store is one Zarr group in pbzarr format 0.5 (pbzarr 0.9). Every
+array is directly under the root:
 
-- `values`, dims `(position, <column_dim>)`, usually `(position, sample)`;
-- coordinates `contigs` (dim `contig`) and `offsets` (dim
-  `contig_boundary`, CSR style: `len(contigs) + 1` entries), which give
-  the global position axis. `position` has no stored coordinate;
-- `perbase:*` attrs (`version`, `coordinates`, `genome_checksum`, ...);
-- optionally `_meta/column_groupings` (see Groupings).
+- the reference, `contig_id` and `contig_length` (dim `contig`). Offsets
+  are the cumulative sum of the lengths (`Genome`, `Track.offsets`), and
+  give the global position axis. `position` has no stored coordinate;
+- *tracks*, arrays of dims `(position, <column_dim>)`, usually
+  `(position, sample)`, with the label array of the column dim;
+- groupings and summary tracks, which pbview writes (see below). The
+  `pbview:*` attributes are on the arrays.
 
-pbzarr hides `_meta`, so `DataStore` opens the store twice: through
-`pbzarr.open` (validated) and as a raw datatree
-(`xr.open_datatree(..., engine="zarr")`) from which `Track.from_tree`
-reads groupings and attrs.
+`pbzarr.open` returns the store as one `xr.Dataset`, and `DataStore`
+builds a `Track` from each track with `Track.from_dataset`. It opens the
+store twice: with the default Dask blocks for the summary tracks, and
+with `chunks=None` for the raw tracks, which `Track.from_dataset` chunks
+in blocks of one column and `config.READ_POSITIONS` positions. A
+selection of a few samples then reads only their chunks (default blocks
+hold all columns). Writes go through `pbzarr.write`, which never
+changes an array that exists, so `pbview.storage` drops what is to be
+replaced first and gives new arrays a layout whose shards a write task
+can hold. Stores of format 0.4 are refused.
 
 Tracks can have different column dimensions; they share the position
 axis. Data are immutable. Only the selection state changes at runtime.
@@ -82,10 +90,11 @@ A grouping is a boolean `(column, group)` membership, for example
   `(column_dim, "identity")` with the single set `ALL`. It is computed
   from the labels and never stored. A track whose column dim is already
   `identity` has none.
-- Stored groupings are user-supplied only. They live in
-  `/{track}/_meta/column_groupings`, one variable
-  `<group_dim>_membership` per group dim, and are written with
-  `write_column_groupings`.
+- Stored groupings are user-supplied only. They are root arrays
+  `<group_dim>_membership` of dims `(column_dim, group_dim)`, written
+  with `write_groupings`. A grouping that changes replaces the arrays
+  that use its group dim, which includes the summaries computed from
+  the old one.
 - `ALL` and `identity` are reserved. Stored groupings always contain an
   all-True `ALL` set (`ensure_all_set`) and cannot use the dim
   `identity`. `ALL` is an ordinary all-True set, so selecting it is a
@@ -99,12 +108,12 @@ Per-set sums and missingness counts are precomputed by `preprocess` and
 stored as ordinary tracks.
 
 - A summary is recognised by its attrs, never by its name:
-  `perbase:source_track`, `perbase:provenance` (`config.SUMMARY_SUM`,
+  `pbview:source_track`, `pbview:provenance` (`config.SUMMARY_SUM`,
   `config.SUMMARY_MISSINGNESS`) and, for missingness,
-  `perbase:missing_cutoff`.
+  `pbview:missing_cutoff`.
 - Its column dim is the group dim of the grouping it was computed from
   (`sample_set`, or `identity` when the track has no user grouping).
-  `perbase:source_grouping_hash` records that grouping so staleness can
+  `pbview:source_grouping_hash` records that grouping so staleness can
   be detected.
 - `DataStore.summaries_of(track)` returns `Summaries(sum, missingness)`;
   each base track carries its own as `Track.summaries`. If several
@@ -130,10 +139,10 @@ the pages and the threshold report share one pass over the data.
 ## State and views
 
 - `DataStore` owns the tracks and the store-level universe (samples,
-  contigs, genome), taken from a *base track*, the first track in sorted
-  order with a `sample` dim. This is a stopgap until pbzarr exposes the
-  coordinates at the root (`FIXME(pbzarr>0.6)`). It is unrelated to the
-  UI's `active_track`.
+  contigs, genome). The genome is the reference in the root of the
+  store; the samples are those of the default track, the first track in
+  sorted order with a `sample` dim. The default track is unrelated to
+  the UI's `active_track`.
 - `SelectionStateBase` (a `param.Parameterized`) is the shared UI state:
   contig length bounds, picked samples and contigs, the active track and
   the missing cutoff. It derives one `Coordinates` value, `state.coord`,
@@ -266,7 +275,8 @@ sample_sets:
 ## Testing
 
 - No demo data. Tests build tiny stores (`tests/_helpers.make_store`)
-  from a hand-written datatree with 7 samples and 3 contigs.
+  with `pbzarr.create` and `pbzarr.write`, from a hand-written dataset
+  with 7 samples and 3 contigs.
 - Fixtures own groupings and build them in memory; they never read them
   back from the store they are about to test.
 - Computations are checked against independent numpy on the raw test
@@ -277,10 +287,10 @@ sample_sets:
 
 ## Open items
 
-- A CLI to add, update or overwrite a track's grouping. Rewriting one
-  group dim means reading and merging the others, because
-  `write_column_groupings` writes the whole `column_groupings` group.
-- Use `perbase:source_grouping_hash` to warn about stale summaries.
+- A CLI to add, update or overwrite a grouping. `write_groupings`
+  replaces a group dim that differs, so only the function exists.
+- Use `pbview:source_grouping_hash` to warn about stale summaries.
+  Changing a grouping already removes them.
 - `SummaryPage._on_select` assigns into a frozen `Coordinates`; it needs
   to set a new coordinate on the state instead.
 - `ColumnSelection.apply` and `project_to` are unused.
