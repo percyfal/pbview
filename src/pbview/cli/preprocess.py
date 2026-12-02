@@ -3,6 +3,7 @@ from pathlib import Path
 import click
 
 from pbview.logging import log_level
+from pbview.model.report import report_path_for
 from pbview.preprocess import preprocess as preprocess_mod
 
 from ._common import (
@@ -124,13 +125,17 @@ def preprocess_missingness(
     "-o",
     "--output",
     type=click.Path(dir_okay=False),
-    help="Also write the thresholds to this file (YAML) for `pbview mask generate`",
+    help=(
+        "Also write the thresholds to this file (YAML) for `pbview mask "
+        "generate`, and the report on the state they were computed in next to "
+        "it, as <name>.report.yml"
+    ),
 )
 @click.option(
     "--force",
     is_flag=True,
     default=False,
-    help="Overwrite an existing --output file",
+    help="Overwrite existing --output files (the thresholds and the report)",
 )
 @set_threads
 def preprocess_thresholds(
@@ -149,10 +154,17 @@ def preprocess_thresholds(
     --max-positions 0 for the exact values. The missingness summary
     for the chosen threshold must have been created with `pbview
     preprocess missingness`. With --output the thresholds are also
-    written as a threshold file with the values the app starts with.
+    written as a threshold file with the values the app starts with, and
+    the genome, the sample sets and the statistics behind the thresholds
+    as a report next to it (thresholds.yml gives thresholds.report.yml).
     """
-    if output is not None and Path(output).exists() and not force:
-        raise click.ClickException(f"{output} exists; use --force to overwrite it")
+    if output is not None and not force:
+        files = (Path(output), report_path_for(output))
+        existing = [str(f) for f in files if f.exists()]
+        if existing:
+            raise click.ClickException(
+                f"{', '.join(existing)} exists; use --force to overwrite"
+            )
     with missing_summary_errors():
         preprocess_mod.compute_thresholds(
             path,

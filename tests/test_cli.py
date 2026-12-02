@@ -3,6 +3,7 @@
 import copy
 import io
 import json
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import _helpers
@@ -19,6 +20,7 @@ from pbview.__main__ import cli
 from pbview.model.coordinates import Coordinates
 from pbview.model.datastore import DataStore
 from pbview.model.histogram import compute_threshold_defaults
+from pbview.model.report import Estimate, ThresholdReport, report_from_defaults
 from pbview.model.thresholds import ThresholdProfile, profile_from_defaults
 
 SAMPLESET_INFO = "s1 pop1\ns2 pop1\ns3 pop1\ns4 pop2\ns5 pop2\ns6 pop3\ns7 pop3\n"
@@ -195,6 +197,111 @@ def test_preprocess_thresholds_writes_a_file(invoke, preprocessed_store, tmp_pat
     assert result.exit_code == 0, result.output
     profile = ThresholdProfile.read(output)
     assert list(profile.sample_sets) == ["ALL", "pop1", "pop2", "pop3"]
+
+
+def test_preprocess_thresholds_writes_the_report_next_to_the_file(
+    invoke, preprocessed_store, tmp_path
+):
+    output = tmp_path / "thresholds.yml"
+    result = invoke(
+        "preprocess", "thresholds", preprocessed_store, "-o", output, "--no-progress"
+    )
+    assert result.exit_code == 0, result.output
+    report = ThresholdReport.read(tmp_path / "thresholds.report.yml")
+    profile = ThresholdProfile.read(output)
+    assert report.dataset_id == profile.dataset_id
+    assert report.track == "depth" and report.estimated is None
+    assert list(report.sample_sets) == list(profile.sample_sets)
+    assert (report.genome.selected_contigs, report.genome.contigs) == (3, "all")
+    for name, thresholds in profile.sample_sets.items():  # the same thresholds
+        recorded = report.sample_sets[name].thresholds
+        assert all(recorded[k] == v for k, v in asdict(thresholds).items())
+    # the same as the library gives for the defaults
+    ds = DataStore(preprocessed_store)
+    defaults = compute_threshold_defaults(ds, "depth", max_positions=0)
+    expected = report_from_defaults(
+        ds.tracks["depth"], ds.genome, profile, defaults, track_name="depth"
+    )
+    assert replace(expected, created=report.created) == report
+
+
+@pytest.mark.parametrize(
+    ("name", "report_name"),
+    [
+        ("thresholds.yml", "thresholds.report.yml"),
+        ("my.thresholds.yaml", "my.thresholds.report.yml"),
+        ("thresholds", "thresholds.report.yml"),
+    ],
+)
+def test_the_report_is_named_after_the_thresholds(
+    invoke, preprocessed_store, tmp_path, name, report_name
+):
+    (tmp_path / "out").mkdir()
+    output = tmp_path / "out" / name
+    result = invoke(
+        "preprocess", "thresholds", preprocessed_store, "-o", output, "--no-progress"
+    )
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == sorted(
+        [name, report_name]
+    )
+
+
+def test_the_report_marks_estimates(invoke, preprocessed_store, tmp_path):
+    output = tmp_path / "thresholds.yml"
+    result = invoke(
+        "preprocess",
+        "thresholds",
+        preprocessed_store,
+        "-o",
+        output,
+        "--max-positions",
+        5,
+        "--no-progress",
+    )
+    assert result.exit_code == 0, result.output
+    report = ThresholdReport.read(tmp_path / "thresholds.report.yml")
+    assert report.estimated == Estimate(max_positions=5, stride=5)
+    exact = tmp_path / "exact.yml"
+    result = invoke(
+        "preprocess",
+        "thresholds",
+        preprocessed_store,
+        "-o",
+        exact,
+        "--max-positions",
+        0,
+        "--no-progress",
+    )
+    assert result.exit_code == 0, result.output
+    assert ThresholdReport.read(tmp_path / "exact.report.yml").estimated is None
+
+
+def test_an_existing_report_is_not_overwritten_without_force(
+    invoke, preprocessed_store, tmp_path
+):
+    output = tmp_path / "thresholds.yml"
+    report = tmp_path / "thresholds.report.yml"
+    report.write_text("keep me\n")  # only the report exists
+    args = ("preprocess", "thresholds", preprocessed_store, "-o", output)
+    result = invoke(*args, "--no-progress")
+    assert result.exit_code != 0
+    assert (
+        "thresholds.report.yml exists" in result.output and "--force" in result.output
+    )
+    assert not output.exists()  # nothing was written
+    assert report.read_text() == "keep me\n"
+    result = invoke(*args, "--force", "--no-progress")
+    assert result.exit_code == 0, result.output
+    assert output.exists() and "keep me" not in report.read_text()
+
+
+def test_the_message_names_every_existing_file(invoke, preprocessed_store, tmp_path):
+    args = ("preprocess", "thresholds", preprocessed_store, "-o", tmp_path / "t.yml")
+    assert invoke(*args, "--no-progress").exit_code == 0
+    result = invoke(*args, "--no-progress")
+    assert result.exit_code != 0
+    assert "t.yml" in result.output and "t.report.yml" in result.output
 
 
 def test_exported_thresholds_feed_mask_generate(invoke, preprocessed_store, tmp_path):

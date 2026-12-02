@@ -1,6 +1,8 @@
 import math
+from pathlib import Path
 
 import _helpers
+import dask
 import numpy as np
 import pytest
 import yaml
@@ -14,6 +16,7 @@ from pbview.model.report import (
     ThresholdReport,
     report_from_defaults,
     report_from_state,
+    report_path_for,
 )
 from pbview.model.thresholds import profile_from_defaults, profile_from_state
 from pbview.view.datastore import DataStoreView
@@ -134,6 +137,35 @@ def test_the_missingness_block_equals_numpy(default_report):
         kept = int((missing <= max_missing).sum())
         assert m.accessible_bp == kept
         assert m.frac_full_genome == pytest.approx(kept / 24, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("thresholds", "report"),
+    [
+        ("thresholds.yml", "thresholds.report.yml"),
+        ("out/my.thresholds.yaml", "out/my.thresholds.report.yml"),
+        ("t", "t.report.yml"),
+    ],
+)
+def test_the_report_goes_next_to_the_thresholds(thresholds, report):
+    assert report_path_for(thresholds) == Path(report)
+
+
+def test_the_defaults_report_reuses_the_coverage_pass_of_the_defaults(
+    full_ds, monkeypatch
+):
+    defaults = compute_threshold_defaults(full_ds, "depth", max_positions=0)
+    track = full_ds.tracks["depth"]
+    profile = profile_from_defaults(track, defaults, full_ds.id, missing_cutoff=3)
+    calls = []
+    real = dask.compute
+    monkeypatch.setattr(
+        dask, "compute", lambda *a, **k: calls.append(len(a)) or real(*a, **k)
+    )
+    report_from_defaults(track, full_ds.genome, profile, defaults, track_name="depth")
+    # the missingness of the four sample sets, in one pass; the coverage of
+    # the whole genome was cached by compute_threshold_defaults
+    assert calls == [4]
 
 
 # ---- the selection of the app

@@ -8,15 +8,19 @@ __author__ = "Per Unneberg"
 __contact__ = "per.unneberg@scilifelab.se"
 __date__ = "2026-09-18"
 
+from io import StringIO
+
 import hvplot.pandas  # noqa
 import numpy as np
 import pandas as pd
 import panel as pn
 import param
-from bokeh.models import ColumnDataSource, HoverTool, CDSView, GroupFilter
+from bokeh.models import CDSView, ColumnDataSource, GroupFilter, HoverTool
 from bokeh.plotting import figure
 
+from pbview.model.report import report_from_state
 from pbview.model.selection import SelectionStateBase
+from pbview.model.thresholds import profile_from_state
 from pbview.model.track import Track
 
 pn.extension("tabulator")
@@ -35,6 +39,7 @@ class SummaryPage(pn.viewable.Viewer):
         )
         self._source.selected.on_change("indices", self._on_select)
 
+        self._coverage_page = coverage_page
         self._cov_table = coverage_page.table
         self._mis_table = missingness_page.table
 
@@ -49,17 +54,41 @@ class SummaryPage(pn.viewable.Viewer):
             callback=self._export_callback,
             button_type="primary",
         )
+        self._report_btn = pn.widgets.FileDownload(
+            label="Export report",
+            filename="thresholds.report.yml",
+            callback=self._report_callback,
+            button_type="default",
+            description=(
+                "The genome, the selection and the statistics behind the "
+                "thresholds, as they are now"
+            ),
+        )
 
     def _export_callback(self):
-        from io import StringIO
-
-        from ..model.thresholds import profile_from_state
-
         profile = profile_from_state(
             self.state,
             datastore_id=self.state.datastore.id,
         )
         return StringIO(profile.to_yaml())
+
+    def _report_callback(self):
+        """The report of the current state, next to the thresholds file.
+
+        The histograms are those of the Coverage and Missingness pages, so
+        they are not computed again if the pages have shown them.
+        """
+        profile = profile_from_state(
+            self.state,
+            datastore_id=self.state.datastore.id,
+        )
+        report = report_from_state(
+            self.state,
+            profile,
+            self._coverage_page.maxbins_default,
+            max_positions=self._coverage_page.max_positions,
+        )
+        return StringIO(report.to_yaml())
 
     def _make_figure(self):
         hover = HoverTool(
@@ -153,7 +182,7 @@ class SummaryPage(pn.viewable.Viewer):
     def __panel__(self):
         return pn.Column(
             "# Summary",
-            self._export_btn,
+            pn.Row(self._export_btn, self._report_btn),
             "## Contig summary",
             self._pane,
             "## Coverage",

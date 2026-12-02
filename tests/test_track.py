@@ -1090,3 +1090,24 @@ def test_sum_hists_of_contigs_that_are_not_adjacent(track, coord, genome):
     hists = track.sum_hists(("ALL",), (7,), 0, resolved.intervals)
     sums = _raw_sums(slice(None))[SEPARATE]
     np.testing.assert_array_equal(hists["ALL"], np.bincount(sums))
+
+
+def test_the_whole_genome_shares_its_cached_histograms(
+    track, coord, genome, monkeypatch
+):
+    calls = _counting_computes(monkeypatch)
+    sets, sizes = ("ALL", "pop1", "pop2", "pop3"), (7, 3, 2, 2)
+    track.sum_hists(sets, sizes)  # as compute_threshold_defaults asks
+    assert calls == [4]
+    resolved = coord.with_sample_sets(["ALL"]).resolve_for(track, genome)
+    assert resolved.intervals.n_positions == 24  # the whole genome
+    assert track._intervals_key(resolved.intervals) is None
+    counts, _ = track.coverage_hist(np.arange(201), resolved)
+    assert calls == [4]  # the histograms of the whole genome were reused
+    sums = _raw_sums(slice(None))
+    np.testing.assert_array_equal(
+        counts, np.bincount(np.minimum(sums, 200), minlength=201)
+    )
+    subset = coord.with_contigs(["chr2"]).with_sample_sets(["ALL"])
+    intervals = subset.resolve_for(track, genome).intervals
+    assert track._intervals_key(intervals) is intervals  # a part is its own key

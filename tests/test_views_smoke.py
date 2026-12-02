@@ -1,3 +1,5 @@
+from dataclasses import asdict
+
 import dask
 import panel as pn
 import pytest
@@ -134,11 +136,12 @@ def test_pages_read_a_partial_sample_selection_in_one_pass(full_ds, monkeypatch)
     cov, mis = dsv.pages["Coverage"], dsv.pages["Missingness"]
     coverage = {s: rx.rx.value for s, rx in cov._hist_rx.items()}
     missingness = {s: rx.rx.value for s, rx in mis._hist_rx.items()}
-    # the coverage page reads the summary sets (4) and the raw sets once, with
-    # their missingness (3 raw selections x (coverage + cutoffs)); the
-    # missingness page then reads only its summary set
+    # the coverage page reads the raw sets once, with their missingness (3 raw
+    # selections x (coverage + cutoffs)). The summary of the sums of the whole
+    # genome was read when the thresholds were computed, so the missingness
+    # page reads only the summary of the missingness of its sample set.
     raw_graphs = 3 * (1 + len(full_ds.tracks["depth"].summaries.missingness))
-    assert sorted(calls) == sorted([4, raw_graphs, 4])
+    assert sorted(calls) == sorted([4, raw_graphs])
     track = dsv.state.track()
     for s in SETS:
         resolved = dsv.state.coord.with_sample_sets([s]).resolve_for(
@@ -372,3 +375,55 @@ def test_the_tables_are_the_indicators_of_the_histograms(full_ds):
             genome_size=genome.size,
         ).as_row()
         assert _row(mis_df, s).to_dict() == expected
+
+
+def test_the_summary_page_exports_the_report_next_to_the_thresholds(dsv):
+    page = dsv.pages["Summary"]
+    buttons = page.__panel__().select(pn.widgets.FileDownload)
+    assert [(b.label, b.filename) for b in buttons] == [
+        ("Export thresholds", "thresholds.yml"),
+        ("Export report", "thresholds.report.yml"),
+    ]
+
+
+def test_the_exported_report_is_the_state_of_the_app(full_ds):
+    from pbview.model.report import ThresholdReport
+    from pbview.model.thresholds import ThresholdProfile
+
+    dsv = DataStoreView(full_ds, max_positions=0)
+    dsv.state.contigs = ["chr1", "chr10"]
+    dsv.state.upper_coverage_pop1 = 70  # not the default
+    page = dsv.pages["Summary"]
+    report = ThresholdReport.from_yaml(page._report_callback().read())
+    profile = ThresholdProfile.from_yaml(page._export_callback().read())
+    assert report.dataset_id == profile.dataset_id == full_ds.id
+    assert report.track == "depth" and report.estimated is None
+    assert (report.genome.selected_contigs, report.genome.selected_size) == (2, 16)
+    assert report.genome.contigs == ["chr1", "chr10"]
+    for name, thresholds in profile.sample_sets.items():
+        recorded = report.sample_sets[name].thresholds
+        for key, value in asdict(thresholds).items():
+            assert recorded[key] == value  # the report copies the exported ones
+    assert report.sample_sets["pop1"].thresholds["upper_coverage"] == 70
+
+
+def test_the_report_follows_the_estimates_of_the_pages(full_ds):
+    from pbview.model.report import Estimate, ThresholdReport
+
+    dsv = DataStoreView(full_ds, max_positions=5)
+    page = dsv.pages["Summary"]
+    report = ThresholdReport.from_yaml(page._report_callback().read())
+    assert report.estimated == Estimate(max_positions=5, stride=5)
+
+
+def test_the_report_reuses_the_histograms_of_the_pages(full_ds, monkeypatch):
+    dsv = DataStoreView(full_ds, max_positions=0)
+    for name in ("Coverage", "Missingness"):  # the pages have shown their tables
+        dsv.pages[name].table._df_rx()
+    calls = []
+    real = dask.compute
+    monkeypatch.setattr(
+        dask, "compute", lambda *a, **k: calls.append(len(a)) or real(*a, **k)
+    )
+    dsv.pages["Summary"]._report_callback()
+    assert calls == []  # everything was cached by the pages
