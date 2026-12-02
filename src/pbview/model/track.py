@@ -29,9 +29,9 @@ from pbview import config
 from pbview.logging import app_logger as logger
 from pbview.model.coordinates import resolve_columns
 from pbview.model.grouping import (
-    GROUPING_NAME,
     IDENTITY_DIM,
     identity_grouping,
+    read_groupings,
     validate_track_groupings,
 )
 
@@ -86,13 +86,9 @@ def _scaled(counts: np.ndarray, n_total: int, n_counted: int) -> np.ndarray:
     return np.rint(counts * (n_total / n_counted)).astype(counts.dtype)
 
 
-def select_data(
-    base: xr.DataTree | xr.Dataset, resolved: ResolvedSelection
-) -> xr.Dataset:
+def select_data(base: xr.Dataset, resolved: ResolvedSelection) -> xr.Dataset:
     """Select the resolved columns and positions of a track's data."""
     res = base.sel({resolved.column_dim: list(resolved.labels)})
-    if isinstance(res, xr.DataTree):
-        res = res.to_dataset()
     return _isel_intervals(res, resolved.intervals)
 
 
@@ -100,11 +96,9 @@ def select_data(
 class Summaries:
     """Summary tracks computed from a base track.
 
-    Recognised by their attrs, never by name: `perbase:source_track`,
-    `perbase:provenance` (`config.SUMMARY_SUM`, `config.SUMMARY_MISSINGNESS`)
-    and, for missingness, `perbase:missing_cutoff`. Stores preprocessed
-    before these attrs existed have no summaries until `pbview preprocess`
-    is run again.
+    Recognised by their attrs, never by name: `pbview:source_track`,
+    `pbview:provenance` (`config.SUMMARY_SUM`, `config.SUMMARY_MISSINGNESS`)
+    and, for missingness, `pbview:missing_cutoff`.
     """
 
     sum: Track | None = None
@@ -120,7 +114,10 @@ class Track:
 
     Args:
         name: name of track
-        data: pbzarr data group
+        data: the track as a dataset: the array `values` with dims
+            (position, <column dim>), the label coordinate of the column dim,
+            and the reference (`contig_id`, `contig_length`); its attrs are
+            those of the array in the store
         stored: stored user groupings of the track columns
         summaries: summary tracks computed from this track
 
@@ -129,7 +126,7 @@ class Track:
     """
 
     name: str
-    data: xr.DataTree
+    data: xr.Dataset
     stored: tuple[xr.DataArray, ...] = field(default=(), kw_only=True)
     summaries: Summaries = field(default_factory=Summaries, kw_only=True)
 
@@ -143,7 +140,7 @@ class Track:
                 f"Multiple column dimensions found in track {self.name}: {column_dims}"
             )
         column_dim = self.data.attrs.get(
-            "perbase:column_dim", column_dims[0] if column_dims else "sample"
+            config.ATTR_COLUMN_DIM, column_dims[0] if column_dims else "sample"
         )
         object.__setattr__(self, "_column_dim", column_dim)
         stored = validate_track_groupings(
@@ -170,15 +167,31 @@ class Track:
         return tuple(self._groupings)
 
     @classmethod
-    def from_tree(
-        cls, name: str, data: xr.DataTree, raw: xr.DataTree | None = None, **kwargs
-    ) -> "Track":
-        if raw is None:
-            return cls(name, data, stored=None, **kwargs)
-        node = raw.children.get(name)
-        gnode = node.children.get("_meta", {}).get(GROUPING_NAME)
-        groupings = tuple(gnode.dataset.data_vars.values()) if gnode is not None else ()
-        return cls(name, data, stored=groupings, **kwargs)
+    def from_dataset(cls, name: str, store: xr.Dataset, **kwargs) -> "Track":
+        """The track `name` of a pbzarr store opened with `pbzarr.open`.
+
+        The groupings of the store that are for the column dim of the track
+        are its stored groupings.
+        """
+        array = store[name]
+        if array.ndim != 2 or array.dims[0] != "position":
+            raise ValueError(
+                f"{name!r} is not a track of dims (position, <column dim>): "
+                f"{array.dims}"
+            )
+        data = array.to_dataset(name="values").assign_coords(
+            contig_id=store["contig_id"], contig_length=store["contig_length"]
+        )
+        data.attrs = dict(array.attrs)
+        column_dim = data.attrs.get(config.ATTR_COLUMN_DIM, array.dims[1])
+        stored = tuple(g for g in read_groupings(store) if g.dims[0] == column_dim)
+        return cls(name, data, stored=stored, **kwargs)
+
+    @property
+    def offsets(self) -> np.ndarray:
+        """Start of each contig on the position axis, and the total length."""
+        lengths = self.data["contig_length"].values
+        return np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64)
 
     @property
     def groupings(self) -> Mapping[str, xr.DataArray]:
@@ -501,7 +514,7 @@ class Track:
         summary = self._require_sum()
         sums = summary.values.transpose("position", summary.column_dim)
         sums_da = sums.data.rechunk({1: -1})
-        offsets = summary.coords["offsets"].values
+        offsets = summary.offsets
         lengths = np.diff(offsets)
         n_contigs = len(lengths)
         n_sets = sums_da.shape[1]
@@ -563,9 +576,7 @@ class Track:
         Raises:
             ValueError: if there are fewer than two samples or windows
         """
-        starts = window_starts(
-            self.coords["offsets"].values, resolved.intervals, window_size
-        )
+        starts = window_starts(self.offsets, resolved.intervals, window_size)
         values = self.values.sel({self.column_dim: list(resolved.labels)})
         logger.info(
             "PCA of %d samples in %d windows of %d positions",
@@ -929,12 +940,14 @@ def find_summaries(tracks: Iterable[Track]) -> dict[str, Summaries]:
             found[key] = track
 
     for t in sorted(tracks, key=lambda t: t.name):
-        source = t.attrs.get("perbase:source_track")
-        kind = t.attrs.get("perbase:provenance")
+        source = t.attrs.get(config.ATTR_SOURCE_TRACK)
+        kind = t.attrs.get(config.ATTR_PROVENANCE)
         if source is None:
             continue
         if kind == config.SUMMARY_SUM:
             keep(sums, source, t)
-        elif kind == config.SUMMARY_MISSINGNESS and "perbase:missing_cutoff" in t.attrs:
-            keep(miss.setdefault(source, {}), int(t.attrs["perbase:missing_cutoff"]), t)
+        elif kind == config.SUMMARY_MISSINGNESS:
+            if config.ATTR_MISSING_CUTOFF in t.attrs:
+                cutoff = int(t.attrs[config.ATTR_MISSING_CUTOFF])
+                keep(miss.setdefault(source, {}), cutoff, t)
     return {s: Summaries(sums.get(s), miss.get(s, {})) for s in {*sums, *miss}}

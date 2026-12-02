@@ -16,13 +16,6 @@ from pbview.logging import app_logger as logger
 from pbview.model.grouping import grouping_hash
 from pbview.model.track import Track
 
-_INHERITED_ATTRS = (
-    "zarr_conventions",
-    "perbase:version",
-    "perbase:coordinates",
-    "perbase:genome_checksum",
-)
-
 
 def _summarize(
     track: Track,
@@ -31,7 +24,11 @@ def _summarize(
     provenance: str,
     **extra_attrs,
 ) -> xr.Dataset:
-    """Sum `values` over the columns of each group in `membership`."""
+    """Sum `values` over the columns of each group in `membership`.
+
+    Returns a dataset of one array `values` with the attributes that tell
+    what it is a summary of; `summary_array` takes it to a track to write.
+    """
     column_dim, group_dim = membership.dims
     values, member = xr.align(values, membership.astype(np.int32), join="exact")
     data = (
@@ -39,20 +36,14 @@ def _summarize(
         .astype(np.int32)
         .transpose("position", group_dim)
     )
-    attrs = {k: v for k, v in track.attrs.items() if k in _INHERITED_ATTRS}
     return xr.Dataset(
         data_vars={"values": data.chunk({group_dim: -1, "position": 1_000_000})},
-        coords={
-            group_dim: membership[group_dim].values,
-            "contigs": ("contig", track.coords["contigs"].values),
-            "offsets": ("contig_boundary", track.coords["offsets"].values),
-        },
+        coords={group_dim: membership[group_dim].values},
         attrs={
-            **attrs,
-            "perbase:provenance": provenance,
-            "perbase:column_dim": group_dim,
-            "perbase:source_track": track.name,
-            "perbase:source_grouping_hash": grouping_hash(membership),
+            config.ATTR_PROVENANCE: provenance,
+            config.ATTR_COLUMN_DIM: group_dim,
+            config.ATTR_SOURCE_TRACK: track.name,
+            config.ATTR_SOURCE_GROUPING_HASH: grouping_hash(membership),
             **extra_attrs,
         },
     )
@@ -83,5 +74,12 @@ def compute_track_missingness(
         membership,
         (track.values <= missing_cutoff).astype(np.int32),
         config.SUMMARY_MISSINGNESS,
-        **{"perbase:missing_cutoff": missing_cutoff},
+        **{config.ATTR_MISSING_CUTOFF: missing_cutoff},
     )
+
+
+def summary_array(summary: xr.Dataset, name: str) -> xr.DataArray:
+    """The array of a summary dataset, named `name`, with its attributes."""
+    array = summary["values"].rename(name)
+    array.attrs = dict(summary.attrs)
+    return array

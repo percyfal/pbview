@@ -11,7 +11,7 @@ from pbview.model.grouping import (
     identity_grouping,
     membership_from_sets,
     read_sampleset_info,
-    write_column_groupings,
+    write_groupings,
 )
 
 
@@ -104,7 +104,7 @@ def test_ensure_all_set_rejects_partial_all(group_data):
 def test_write_rejects_identity_dim(tmp_path):
     g = identity_grouping(["a", "b"], "sample")
     with pytest.raises(ValueError):
-        write_column_groupings(tmp_path / "s.zarr", "depth", [g])
+        write_groupings(tmp_path / "s.zarr", [g])
 
 
 def test_read_sampleset_info(tmp_path):

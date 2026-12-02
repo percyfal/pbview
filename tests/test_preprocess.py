@@ -34,9 +34,9 @@ def test_compute_track_sum(track, membership):
     assert np.array_equal(ds["values"].values[-1, :], np.array([129, 51, 48, 30]))
     values = ds["values"].values[-2, :]
     assert np.sum(values[1:]) == values[0]
-    assert ds.attrs["perbase:column_dim"] == "sample_set"
-    assert ds.attrs["perbase:source_track"] == "depth"
-    assert ds.attrs["perbase:source_grouping_hash"] == grouping_hash(membership)
+    assert ds.attrs["pbview:column_dim"] == "sample_set"
+    assert ds.attrs["pbview:source_track"] == "depth"
+    assert ds.attrs["pbview:source_grouping_hash"] == grouping_hash(membership)
 
 
 def test_compute_track_missingness(track, membership):
@@ -53,7 +53,7 @@ def test_compute_track_sum_identity(raw_ds):
     ds = compute_track_sum(track, track.groupings[IDENTITY_DIM])
     assert ds["values"].dims == ("position", IDENTITY_DIM)
     assert ds["values"].values[-1, 0] == 129
-    assert ds.attrs["perbase:column_dim"] == IDENTITY_DIM
+    assert ds.attrs["pbview:column_dim"] == IDENTITY_DIM
 
 
 def test_compute_matches_fixture_summaries(full_ds, track, membership):
@@ -80,7 +80,7 @@ def test_preprocess_writes_groupings_and_summaries(make_datastore_path, tmp_path
     for name in ("depth_sum", "depth_missing_cutoff=3"):
         summary = ds.tracks[name]
         assert summary.column_dim == "sample_set"
-        assert summary.attrs["perbase:source_grouping_hash"] == grouping_hash(grouping)
+        assert summary.attrs["pbview:source_grouping_hash"] == grouping_hash(grouping)
 
 
 def test_preprocess_without_sampleset_info_uses_identity(make_datastore_path):
@@ -103,8 +103,8 @@ def test_compute_thresholds_runs(make_datastore_path, sample_sets, capsys):
 
 def test_compute_track_missingness_records_cutoff(track, membership):
     ds = compute_track_missingness(track, membership, missing_cutoff=12)
-    assert ds.attrs["perbase:missing_cutoff"] == 12
-    assert ds.attrs["perbase:provenance"] == config.SUMMARY_MISSINGNESS
+    assert ds.attrs["pbview:missing_cutoff"] == 12
+    assert ds.attrs["pbview:provenance"] == config.SUMMARY_MISSINGNESS
 
 
 def test_preprocess_summaries_are_discoverable(make_datastore_path, tmp_path):

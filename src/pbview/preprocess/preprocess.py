@@ -11,11 +11,7 @@ from pbview import config
 from pbview.logging import app_logger as logger
 from pbview.model.coordinates import Coordinates
 from pbview.model.datastore import DataStore
-from pbview.model.grouping import (
-    IDENTITY_DIM,
-    read_sampleset_info,
-    write_column_groupings,
-)
+from pbview.model.grouping import IDENTITY_DIM, read_sampleset_info, write_groupings
 from pbview.model.histogram import (
     compute_threshold_defaults,
     fold_hist,
@@ -25,8 +21,9 @@ from pbview.model.indicators import coverage_indicators
 from pbview.model.report import report_from_defaults, report_path_for
 from pbview.model.thresholds import profile_from_defaults
 from pbview.model.track import Track
+from pbview.storage import layout, write_arrays
 
-from .track import compute_track_missingness, compute_track_sum
+from .track import compute_track_missingness, compute_track_sum, summary_array
 
 
 def _source_membership(
@@ -34,18 +31,13 @@ def _source_membership(
 ) -> xr.DataArray:
     """Grouping that the summaries are computed from.
 
-    A supplied sampleset_info table is written to the track (keeping its
-    other groupings); otherwise the track's single stored grouping is used,
+    A supplied sampleset_info table is written to the store (the other
+    groupings stay); otherwise the track's single stored grouping is used,
     falling back to the identity.
     """
     if sampleset_info is not None:
         membership = read_sampleset_info(sampleset_info, track.columns)
-        keep = [
-            g
-            for dim, g in track.groupings.items()
-            if dim not in (IDENTITY_DIM, membership.dims[1])
-        ]
-        write_column_groupings(path, track.name, [*keep, membership])
+        write_groupings(path, [membership])
         return membership
     stored = [g for dim, g in track.groupings.items() if dim != IDENTITY_DIM]
     if len(stored) > 1:
@@ -79,8 +71,14 @@ def preprocess(
     if preprocess_sum:
         ds_sum = compute_track_sum(source, membership)
         logger.info("Writing track sum to pbzarr store at %s", path)
+        name = f"{track}_sum"
         with show_progress:
-            ds_sum.to_zarr(path, group=f"{track}_sum", mode="w")
+            write_arrays(
+                path,
+                {name: summary_array(ds_sum, name)},
+                replace=True,
+                encoding={name: layout(membership.shape[1])},
+            )
 
     if preprocess_missingness:
         for cutoff in sorted({int(c) for c in missing_cutoffs}):
@@ -92,11 +90,13 @@ def preprocess(
                 cutoff,
                 path,
             )
+            name = f"{track}_missing_cutoff={cutoff}"
             with show_progress:
-                ds_miss.to_zarr(
+                write_arrays(
                     path,
-                    group=f"{track}_missing_cutoff={cutoff}",
-                    mode="w",
+                    {name: summary_array(ds_miss, name)},
+                    replace=True,
+                    encoding={name: layout(membership.shape[1])},
                 )
 
 

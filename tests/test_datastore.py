@@ -9,8 +9,9 @@ import pytest
 import zarr
 
 from pbview.model.datastore import DataStore
-from pbview.model.grouping import IDENTITY_DIM, ensure_all_set, write_column_groupings
+from pbview.model.grouping import IDENTITY_DIM, ensure_all_set
 from pbview.model.track import Track
+from pbview.storage import write_arrays
 
 INIT_SCENARIOS = {
     "raw": {},
@@ -57,8 +58,28 @@ def datatree():
 
 def test_empty_store(tmpdir_factory):
     p = Path(tmpdir_factory.mktemp("store"))
-    with pytest.raises(zarr.errors.GroupNotFoundError):
+    with pytest.raises((FileNotFoundError, pbzarr.PbzError)):
         DataStore(path=p)
+
+
+def test_missing_store(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        DataStore(path=tmp_path / "nothing")
+
+
+def test_a_store_of_the_old_format_is_refused(tmp_path):
+    # format 0.4: its own convention uuid, and one group for each track
+    path = tmp_path / "old.zarr"
+    group = zarr.open_group(path, mode="w")
+    group.attrs.update(
+        {
+            "zarr_conventions": [{"uuid": "b7e3c1a2-5f4d-4e8a-9c1b-2d3e4f5a6b7c"}],
+            "perbase:kind": "collection",
+        }
+    )
+    group.create_group("depth")
+    with pytest.raises(pbzarr.PbzError, match="0.4|legacy|format"):
+        DataStore(path=path)
 
 
 def test_generic_zarr_store(zarr_group):
@@ -119,30 +140,40 @@ def test_summaries_found_by_attrs(full_ds):
     assert full_ds.missing_cutoffs == [3]
 
 
-def _write_store(path, tree, membership):
-    tree.to_zarr(path)
-    write_column_groupings(path, "depth", [membership])
+RAW = _helpers.tiny_datatree()["depth"]["values"].values  # (position, sample)
+
+
+def _store_with(path, sample_sets, summaries):
+    """A store with sample sets and the summaries (name -> array) written to it"""
+    _helpers.make_store(path, sample_sets=sample_sets)
+    write_arrays(path, summaries)
     return DataStore(path)
 
 
 def test_summaries_found_without_name_convention(tmp_path, sample_sets):
     membership = ensure_all_set(sample_sets)
-    tree = _helpers.tiny_datatree()
-    _helpers.attach_sum(tree, membership, name="coverage_totals")
-    _helpers.attach_missingness(tree, membership, missing_cutoff=5, name="gaps")
-    s = _write_store(tmp_path / "s.zarr", tree, membership).summaries_of("depth")
+    ds = _store_with(
+        tmp_path / "s.zarr",
+        sample_sets,
+        {
+            "coverage_totals": _helpers.sum_summary(RAW, membership),
+            "gaps": _helpers.missingness_summary(RAW, membership, missing_cutoff=5),
+        },
+    )
+    s = ds.summaries_of("depth")
     assert s.sum.name == "coverage_totals"
     assert list(s.missingness) == [5]
 
 
 def test_summaries_not_found_by_name_alone(tmp_path, sample_sets):
     membership = ensure_all_set(sample_sets)
-    tree = _helpers.tiny_datatree()
-    _helpers.attach_sum(tree, membership)
-    _helpers.attach_missingness(tree, membership)
-    for name in ("depth_sum", "depth_missing_cutoff=3"):
-        tree[name].attrs.pop("perbase:source_track")  # as in a store from before
-    ds = _write_store(tmp_path / "old.zarr", tree, membership)
+    summaries = {
+        "depth_sum": _helpers.sum_summary(RAW, membership),
+        "depth_missing_cutoff=3": _helpers.missingness_summary(RAW, membership),
+    }
+    for array in summaries.values():
+        array.attrs.pop("pbview:source_track")  # no record of what they summarise
+    ds = _store_with(tmp_path / "old.zarr", sample_sets, summaries)
     s = ds.summaries_of("depth")
     assert s.sum is None
     assert not s.missingness

@@ -28,7 +28,7 @@ dependencies = [
   "distributed>=2026.7.1,<2027",
   "pyarrow>=25.0.1,<26",
   "pyranges1>=1.4.4,<2",
-  "pbzarr>=0.7.0,<0.8",
+  "pbzarr>=0.9.1,<1",
 ]
 
 [project.urls]
@@ -111,6 +111,7 @@ sysroot_linux-64 = "==2.17"
 patchelf = "*"
 maturin = "*"
 pkg-config = "*"
+pcodec = ">=1.1.0,<2"
 
 [tool.pixi.activation.env]
 LIBCLANG_PATH = "$CONDA_PREFIX/lib"

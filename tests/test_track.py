@@ -80,7 +80,7 @@ def test_default_coord(track, coord, genome):
     assert data.sizes["position"] == 24
     assert data.sizes["sample"] == 7
     assert data.sizes["contig"] == 3
-    assert data.sizes["contig_boundary"] == 4
+    assert list(track.offsets) == [0, 10, 18, 24]
 
 
 def test_select_with_contigs(track, coord, genome):
@@ -168,37 +168,35 @@ def test_contig_mean_sum_coverage(track):
     )
 
 
-def test_from_tree_raw_is_none():
-    depth = xr.Dataset(
-        {"depth": (("position", "sample"), np.zeros((24, 7), dtype=np.uint32))},
-        coords={"sample": ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]},
-    )
-    raw = xr.DataTree.from_dict(
+def _store(**extra):
+    """What `pbzarr.open` returns: tracks and the reference in one dataset"""
+    return xr.Dataset(
         {
-            "/depth": depth,
-        }
+            "depth": (("position", "sample"), np.zeros((24, 7), dtype=np.uint32)),
+            **extra,
+        },
+        coords={
+            "sample": ["s1", "s2", "s3", "s4", "s5", "s6", "s7"],
+            "contig_id": ("contig", ["chr1", "chr2", "chr10"]),
+            "contig_length": ("contig", [10, 8, 6]),
+        },
     )
-    track = Track.from_tree(name="depth", data=raw["depth"], raw=None)
+
+
+def test_from_dataset_without_groupings_has_identity():
+    track = Track.from_dataset("depth", _store())
     assert track.groupings["identity"].shape == (7, 1)
 
 
-def test_from_tree_finds_meta(sample_sets):
-    ss = xr.Dataset({"sample_set_membership": ensure_all_set(sample_sets)})
-    depth = xr.Dataset(
-        {"depth": (("position", "sample"), np.zeros((24, 7), dtype=np.uint32))},
-        coords={"sample": ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]},
+def test_from_dataset_finds_groupings(sample_sets):
+    membership = ensure_all_set(sample_sets)
+    store = _store(
+        sample_set_membership=membership,
+        sample_set=("sample_set", membership["sample_set"].values),
     )
-
-    raw = xr.DataTree.from_dict(
-        {
-            "/depth": depth,
-            "/depth/_meta/column_groupings": ss,
-        }
-    )
-    track = Track.from_tree(name="depth", data=raw["depth"], raw=raw)
+    track = Track.from_dataset("depth", store)
     assert list(track.groupings.keys()) == ["identity", "sample_set"]
     da = track.groupings["sample_set"]
-    assert da.name == "sample_set_membership"
     assert da.dims == ("sample", "sample_set")
 
 
@@ -742,7 +740,7 @@ def _counting_computes(monkeypatch):
 
 
 def test_contig_means_of_every_set(track):
-    offsets = track.summaries.sum.coords["offsets"].values
+    offsets = track.offsets
     for s in ("ALL", "pop1", "pop2", "pop3"):
         sums = track.summaries.sum.column(s).values
         expected = [

@@ -164,19 +164,39 @@ def max_bins_option(default: int = 1000) -> Callable[[FC], FC]:
     )
 
 
-def chunk_size_option(default: int | None = None) -> Callable[[FC], FC]:
-    return click.option(
-        "--chunk-size",
-        type=click.IntRange(min=1),
-        default=default,
-        show_default="about PBVIEW_TARGET_BYTES per chunk" if default is None else True,
-        help=(
-            "Number of positions per chunk. Every chunk holds all samples. "
-            "By default the number is chosen so that a chunk is about "
-            "PBVIEW_TARGET_BYTES (100 MB) uncompressed, but not below "
-            "PBVIEW_MIN_POSITION_CHUNK_SIZE (100,000) positions."
-        ),
-    )
+def layout_options() -> Callable[[FC], FC]:
+    """The three layout settings of pbzarr for a track that is imported."""
+
+    def decorate(func: FC) -> FC:
+        for option in reversed(
+            (
+                click.option(
+                    "--chunk",
+                    type=click.IntRange(min=1),
+                    default=None,
+                    help="Positions in an inner chunk, which is one column "
+                    "wide [default: 65,536]",
+                ),
+                click.option(
+                    "--shard",
+                    type=click.IntRange(min=1),
+                    default=None,
+                    help="Inner chunks in a shard along the positions; a "
+                    "shard is one file [default: 1,024]",
+                ),
+                click.option(
+                    "--shard-columns",
+                    type=click.IntRange(min=1),
+                    default=None,
+                    help="Columns (samples) in a shard; use 1 to add samples "
+                    "to the track later [default: 16]",
+                ),
+            )
+        ):
+            func = option(func)
+        return func
+
+    return decorate
 
 
 def port_option(default: int = 5507) -> Callable[[FC], FC]:
